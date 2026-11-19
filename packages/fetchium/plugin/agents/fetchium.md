@@ -141,6 +141,8 @@ function UserProfile() {
 
 To start a destination's query when the user taps, call `queryClient.prefetch(QueryClass, params, { ttl })` before navigating; the screen's `useQuery` then joins the running query. `queryClient.retain(() => [fetchQuery(A), fetchQuery(B)], { ttl })` keeps a set of queries active until its returned `release()` is called.
 
+To read cached data synchronously in a handler, without fetching or activating the query, call `queryClient.peek(QueryClass, params)`. It returns `{ value, updatedAt, isStale }`, or `undefined` when nothing is in memory or in a synchronous store.
+
 ## React + Signalium Usage
 
 ```tsx
