@@ -683,8 +683,9 @@ export class QueryInstance<T extends Query> {
     this.currentParams = extractedParams as QueryParams;
     this.storageKey = storageKey;
     this._queryId = extractedParams !== undefined ? hashValue(extractedParams) : 0;
-    // The timestamp is the old params' data. Force a refetch.
-    if (this.updatedAt !== undefined) this.updatedAt = 0;
+    // The timestamp is the old params' data. Force a refetch. Before activation it's only an
+    // invalidation of the old params, which the new params' cached data mustn't inherit.
+    if (this.updatedAt !== undefined) this.updatedAt = this.initialized ? 0 : undefined;
   }
 
   /**

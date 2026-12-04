@@ -245,15 +245,15 @@ Every config key, including keys this table does not list, also reaches query an
 
 #### Methods
 
-| Method               | Signature                                             | Description                                                                                                                                  |
-| -------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getContext`         | `(): QueryContext`                                    | Returns the `QueryContext` passed at construction.                                                                                           |
-| `applyMutationEvent` | `(event: MutationEvent): void`                        | Applies an external mutation event (create/update/delete) to the entity store.                                                               |
-| `invalidateQueries`  | `(targets: ReadonlyArray<InvalidateTarget>): void`    | Marks matching query instances as stale. Accepts query classes and optional param subsets for filtering.                                     |
-| `prefetch`           | `(QueryClass, params?, { ttl? }?): () => void`        | Starts a query now and keeps it active for `ttl` ms (default `DEFAULT_PREFETCH_TTL`, 10 s). See below.                                       |
-| `retain`             | `(fn: () => unknown, { ttl? }?): () => void`          | Keeps the queries `fn` reads active until the returned `release` is called, or for `ttl` ms. See below.                                      |
-| `peek`               | `(QueryClass, params?): QueryPeekResult \| undefined` | Returns the query's cached data now, without fetching, subscribing or activating it. See below.                                              |
-| `destroy`            | `(): void`                                            | Tears down the GC manager, network manager, and all caches, releases outstanding leases, and unsubscribes the store listeners it registered. |
+| Method               | Signature                                            | Description                                                                                                                                  |
+| -------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getContext`         | `(): QueryContext`                                   | Returns the `QueryContext` passed at construction.                                                                                           |
+| `applyMutationEvent` | `(event: MutationEvent): void`                       | Applies an external mutation event (create/update/delete) to the entity store.                                                               |
+| `invalidateQueries`  | `(targets: ReadonlyArray<InvalidateTarget>): void`   | Marks matching query instances as stale. Accepts query classes and optional param subsets for filtering.                                     |
+| `prefetch`           | `(QueryClass, params?, { ttl? }?): () => void`       | Starts a query now and keeps it active for `ttl` ms (default `DEFAULT_PREFETCH_TTL`, 10 s). See below.                                       |
+| `retain`             | `(fn: () => unknown, { ttl? }?): () => void`         | Keeps the queries `fn` reads active until the returned `release` is called, or for `ttl` ms. See below.                                      |
+| `peek`               | `(QueryClass, params): QueryPeekResult \| undefined` | Returns the query's cached data now, without fetching, subscribing or activating it. See below.                                              |
+| `destroy`            | `(): void`                                           | Tears down the GC manager, network manager, and all caches, releases outstanding leases, and unsubscribes the store listeners it registered. |
 
 #### `prefetch` and `retain`
 
@@ -311,7 +311,7 @@ It returns `{ value, updatedAt, isStale }`, or `undefined` when nothing is cache
 | In memory                                        | Returns it.                                                                                                                                                        |
 | Persisted, synchronous store, within `cacheTime` | Loads and returns it. The query is collected after its `gcTime` unless a reader mounts first. That reader starts from this data, and refetches only if it's stale. |
 | Persisted, asynchronous store                    | Returns `undefined` without waiting. Once the client has loaded from the store, `peek` no longer reads it.                                                         |
-| Nowhere, or past `cacheTime`                     | Returns `undefined` and keeps nothing.                                                                                                                             |
+| Nowhere, past `cacheTime`, or unparseable        | Returns `undefined` and keeps nothing. An unparseable record is deleted.                                                                                           |
 
 `peek` is a one-shot read. Inside a reactive computation it doesn't read the query's promise, so it doesn't activate the query. To render cached data that follows the query, use `useQuery(QueryClass, params, { enabled: false })`, which also waits for an asynchronous store. After `destroy()`, `peek` returns `undefined`.
 
