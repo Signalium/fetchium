@@ -16,6 +16,7 @@ import {
   type QueryConfigOptions,
   extractParamsForKey,
   queryKeyFor,
+  type QueryPeekResult,
   CachedQuery,
 } from './QueryClient.js';
 import type { MaybePromise } from './query-types.js';
@@ -74,6 +75,8 @@ export class QueryInstance<T extends Query> {
   private queryClient: QueryClient;
   private initialized: boolean = false;
   private updatedAt: number | undefined = undefined;
+  /** When `rootEntity`'s data was fetched. Unlike `updatedAt`, an invalidation keeps it. */
+  private dataUpdatedAt: number = 0;
   private params: QueryParams | undefined = undefined;
 
   private unsubscribe?: () => void = undefined;
@@ -448,36 +451,20 @@ export class QueryInstance<T extends Query> {
         ) {
           return;
         }
-        try {
-          if (storageKey !== this.storageKey) {
-            this.adoptParams(extractedParams, storageKey);
-            this.getOrCreateExecutionContext();
-          }
-          const value = this.applyData(cached.value, false, false, cached.preloadedEntities);
-          if (initialized) {
-            // The inactive relay takes these params' data, so reactivating refetches only if stale.
-            // An invalidation during the read left updatedAt at 0. Keep it.
-            if (this.invalidations === invalidations) {
-              this.updatedAt = cached.updatedAt;
-            }
-            this.relayState.value = value;
-          }
-        } catch (error) {
-          this.discardCorruptCache(error, storageKey);
-        }
+        this.applyPeeked(cached, extractedParams, storageKey, initialized, invalidations);
       };
 
       let loaded: MaybePromise<CachedQuery | undefined>;
       try {
         loaded = this.queryClient.loadCachedQuery(this.def, storageKey);
       } catch (error) {
-        this.discardCorruptCache(error, storageKey);
+        this.queryClient.discardCorruptCache(error, storageKey);
         loaded = undefined;
       }
       if (isThenable(loaded)) {
         loaded.then(apply, error => {
           if (!this.stoppedByDestroy()) {
-            this.discardCorruptCache(error, storageKey);
+            this.queryClient.discardCorruptCache(error, storageKey);
           }
         });
       } else {
@@ -497,6 +484,58 @@ export class QueryInstance<T extends Query> {
     }
   }
 
+  /** Applies a peek's cache read. `initialized` and `invalidations` are as of when the read started. */
+  private applyPeeked(
+    cached: CachedQuery,
+    extractedParams: Record<string, unknown> | undefined,
+    storageKey: number,
+    initialized: boolean,
+    invalidations: number,
+  ): void {
+    try {
+      if (storageKey !== this.storageKey) {
+        this.adoptParams(extractedParams, storageKey);
+        this.getOrCreateExecutionContext();
+      }
+      const value = this.applyData(cached.value, cached.updatedAt, false, false, cached.preloadedEntities);
+      if (initialized) {
+        // The inactive relay takes these params' data, so reactivating refetches only if stale.
+        // An invalidation during the read left updatedAt at 0. Keep it.
+        if (this.invalidations === invalidations) {
+          this.updatedAt = cached.updatedAt;
+        }
+        this.relayState.value = value;
+      }
+    } catch (error) {
+      this.queryClient.discardCorruptCache(error, storageKey);
+    }
+  }
+
+  /**
+   * The current params' data, without fetching. An inactive query holding none
+   * takes `cached` or a synchronous store's record, then is collected unless read.
+   * @internal Backs `QueryClient.peek`.
+   */
+  peekNow(cached?: CachedQuery): QueryPeekResult<T> | undefined {
+    const extractedParams = extractParamsForKey(this.params);
+    const storageKey = queryKeyFor(this.def, extractedParams);
+    if (this.rootEntity === undefined || this.rootStorageKey !== storageKey) {
+      // An active query loads its own cache.
+      if (this._isActive) return undefined;
+      cached ??= this.queryClient.loadCachedQueryNow(this.def, storageKey);
+      if (cached === undefined) return undefined;
+      this.applyPeeked(cached, extractedParams, storageKey, this.initialized, this.invalidations);
+      if (this.rootStorageKey !== storageKey) return undefined;
+      this.scheduleGc();
+    }
+    const staleTime = this.config?.staleTime ?? 0;
+    return {
+      value: this.rootEntity!.getProxy(this.def.statics.shape as unknown as EntityDef) as QueryResult<T>,
+      updatedAt: this.dataUpdatedAt,
+      isStale: this.updatedAt === 0 || Date.now() - this.dataUpdatedAt >= staleTime,
+    };
+  }
+
   private notifyPeek = (): void => {
     this.peekNotifier.notify();
   };
@@ -504,6 +543,7 @@ export class QueryInstance<T extends Query> {
   /** Apply raw data (fresh or cached) to the root entity and return the proxy. */
   private applyData(
     data: unknown,
+    updatedAt: number,
     persist: boolean,
     appendMode: boolean = false,
     preloadedEntities?: import('./query-types.js').PreloadedEntityMap,
@@ -519,6 +559,7 @@ export class QueryInstance<T extends Query> {
       preloadedEntities,
     );
     this.rootStorageKey = this.storageKey;
+    this.dataUpdatedAt = updatedAt;
     // Not synchronously: this can run inside the main relay's or a proxy's read.
     if (this._isPeeking) {
       queueMicrotask(this.notifyPeek);
@@ -564,11 +605,19 @@ export class QueryInstance<T extends Query> {
     const storageKey = this.storageKey;
     const fetchStarts = this.fetchStarts;
 
-    try {
-      loaded = this.queryClient.loadCachedQuery(this.def, storageKey);
-    } catch (error) {
-      this.discardCorruptCache(error, storageKey);
+    const root = this.rootEntity;
+    if (root !== undefined && this.rootStorageKey === storageKey) {
+      // A peek already loaded these params. Keep an invalidation made since.
+      if (this.updatedAt !== 0) this.updatedAt = this.dataUpdatedAt;
+      this.relayState.value = root.getProxy(this.def.statics.shape as unknown as EntityDef) as QueryResult<T>;
       loaded = undefined;
+    } else {
+      try {
+        loaded = this.queryClient.loadCachedQuery(this.def, storageKey);
+      } catch (error) {
+        this.queryClient.discardCorruptCache(error, storageKey);
+        loaded = undefined;
+      }
     }
 
     if (isThenable(loaded)) {
@@ -584,7 +633,7 @@ export class QueryInstance<T extends Query> {
         },
         error => {
           if (this.stoppedByDestroy()) return;
-          this.discardCorruptCache(error, storageKey);
+          this.queryClient.discardCorruptCache(error, storageKey);
           if (this.storageKey === storageKey) {
             this.startSubscriptionAndFetch();
           } else {
@@ -634,8 +683,9 @@ export class QueryInstance<T extends Query> {
     this.currentParams = extractedParams as QueryParams;
     this.storageKey = storageKey;
     this._queryId = extractedParams !== undefined ? hashValue(extractedParams) : 0;
-    // The timestamp is the old params' data. Force a refetch.
-    if (this.updatedAt !== undefined) this.updatedAt = 0;
+    // The timestamp is the old params' data. Force a refetch. Before activation it's only an
+    // invalidation of the old params, which the new params' cached data mustn't inherit.
+    if (this.updatedAt !== undefined) this.updatedAt = this.initialized ? 0 : undefined;
   }
 
   /**
@@ -650,23 +700,17 @@ export class QueryInstance<T extends Query> {
     this.pendingRestart?.();
   }
 
-  private discardCorruptCache(error: unknown, storageKey: number = this.storageKey): void {
-    const qc = this.queryClient;
-    qc.deleteQuery(storageKey);
-    qc.getContext().log?.warn?.('Failed to initialize query, the query cache may be corrupted or invalid', error);
-  }
-
   private hydrate(cached: CachedQuery | undefined): void {
     if (cached === undefined) return;
 
     try {
       // Keep an invalidation made before the cache loaded.
       if (this.updatedAt !== 0) this.updatedAt = cached.updatedAt;
-      this.relayState.value = this.applyData(cached.value, false, false, cached.preloadedEntities);
+      this.relayState.value = this.applyData(cached.value, cached.updatedAt, false, false, cached.preloadedEntities);
     } catch (error) {
       // Never applied, so drop the timestamp and let the query fetch.
       this.updatedAt = undefined;
-      this.discardCorruptCache(error);
+      this.queryClient.discardCorruptCache(error, this.storageKey);
     }
   }
 
@@ -754,8 +798,9 @@ export class QueryInstance<T extends Query> {
       const adapter = this.queryClient.getAdapter(this.def.statics.adapterClass);
       const snapshot = adapter.getCurrentSnapshot?.(ctx);
       if (snapshot === undefined) return undefined;
-      const result = this.applyData(snapshot.data, true);
-      this.updatedAt = Date.now();
+      const now = Date.now();
+      const result = this.applyData(snapshot.data, now, true);
+      this.updatedAt = now;
       this.saveQueryMetadata();
       this.reconcileSubscription();
       return result;
@@ -795,7 +840,7 @@ export class QueryInstance<T extends Query> {
             this.throwIfDestroyed();
             this.updatedAt = Date.now();
 
-            const result = this.applyData(freshData, true);
+            const result = this.applyData(freshData, this.updatedAt, true);
             this.saveQueryMetadata();
             if (!signal.aborted && this.fetchStarts === fetchStart) {
               this.reconnectsAtLastFetch = reconnectsAtStart;
@@ -1154,7 +1199,7 @@ export class QueryInstance<T extends Query> {
         this.throwIfDestroyed();
         this.updatedAt = Date.now();
 
-        const result = this.applyData(freshData, true, true);
+        const result = this.applyData(freshData, this.updatedAt, true, true);
         this.saveQueryMetadata();
 
         return result;
