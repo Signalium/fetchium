@@ -8,7 +8,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright 1.5x can't install chromium's system deps on ubuntu-26.04, which
+    # `ubuntu-latest` now resolves to. Move back to `ubuntu-latest` with a newer Playwright.
+    runs-on: ubuntu-24.04
 
     strategy:
       matrix:
