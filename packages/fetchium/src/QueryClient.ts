@@ -41,7 +41,7 @@ import {
 } from './query-types.js';
 import { SyncQueryStore, MemoryPersistentStore } from './stores/sync.js';
 import type { ExtractType } from './types.js';
-import type { Optionalize, Signalize } from './type-utils.js';
+import type { HasRequiredKeys, Optionalize, Signalize } from './type-utils.js';
 import { OptimisticLayers } from './optimistic.js';
 
 /** Options for `new QueryClient(config)`. Every key also reaches queries and mutations as `this.context`. */
@@ -491,9 +491,12 @@ export class QueryClient {
    */
   peek<T extends Query>(
     QueryClass: new () => T,
-    params?: Optionalize<Signalize<ExtractType<T['params']>>>,
+    ...args: HasRequiredKeys<ExtractType<T['params']>> extends true
+      ? [params: Optionalize<Signalize<ExtractType<T['params']>>>]
+      : [params?: Optionalize<Signalize<ExtractType<T['params']>>> | undefined]
   ): QueryPeekResult<T> | undefined {
     if (this.destroyed) return undefined;
+    const params = args[0];
     const def = QueryDefinition.for(QueryClass);
     const queryKey = queryKeyFor(def, params);
     const instance = this.queryInstances.get(queryKey) as QueryInstance<T> | undefined;
@@ -504,7 +507,10 @@ export class QueryClient {
     if (cached === undefined) return undefined;
     const created = new QueryInstance<T>(def, this, queryKey, params as QueryParams | undefined);
     this.queryInstances.set(queryKey, created as QueryInstance<any>);
-    return created.peekNow(cached);
+    const result = created.peekNow(cached);
+    // The record didn't apply, so nothing schedules GC for this instance.
+    if (result === undefined) this.queryInstances.delete(queryKey);
+    return result;
   }
 
   // ======================================================

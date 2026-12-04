@@ -496,9 +496,27 @@ describe('QueryClient.peek', () => {
     const client = makeClient(new MemoryPersistentStore(), mockFetch);
 
     expect(client.peek(GetItem, { id: '1' })).toBeUndefined();
+    // @ts-expect-error GetItem's params are required.
+    expect(client.peek(GetItem)).toBeUndefined();
     expect(client.queryInstances.size).toBe(0);
     await sleep(20);
     expect(mockFetch.calls).toHaveLength(0);
+  });
+
+  it('discards a persisted entry that fails to parse, leaving no query instance', async () => {
+    const kv = new MemoryPersistentStore();
+    const mockFetch = createMockFetch();
+    mockFetch.get('/peek-item/1', { name: 'Cached' });
+    await persist(kv, mockFetch, GetItem, { id: '1' });
+    const key = queryKeyForClass(GetItem, { id: '1' });
+    kv.setString(valueKeyFor(key), JSON.stringify({ name: 1 }));
+    const warn = vi.fn();
+    const client = makeClient(kv, mockFetch, { log: { warn } });
+
+    expect(client.peek(GetItem, { id: '1' })).toBeUndefined();
+    expect(client.queryInstances.size).toBe(0);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('cache may be corrupted'), expect.anything());
+    expect(kv.getString(valueKeyFor(key))).toBeUndefined();
   });
 
   it('neither fetches nor subscribes when called inside or outside a reactive computation', async () => {
@@ -586,6 +604,33 @@ describe('QueryClient.peek', () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(client.queryInstances.size).toBe(0);
     expect(mockFetch.calls).toHaveLength(1);
+  });
+
+  it("doesn't carry an invalidation of old Signal params to the next key's fresh cache before activation", async () => {
+    const kv = new MemoryPersistentStore();
+    const mockFetch = createMockFetch();
+    mockFetch.get('/peek-fresh/1', { name: 'One' });
+    mockFetch.get('/peek-fresh/2', { name: 'Two' });
+    await persist(kv, mockFetch, GetFreshItem, { id: '1' });
+    await persist(kv, mockFetch, GetFreshItem, { id: '2' });
+
+    const client = makeClient(kv, mockFetch);
+    const params = { id: signal('1') };
+    const peeked = inContext(client, () => peekQuery(GetFreshItem, params));
+    const disposePeek = activate(client, () => peeked.value?.name);
+    expect(peeked.value!.name).toBe('One');
+
+    client.invalidateQueries([GetFreshItem]);
+    params.id.value = '2';
+    await expect.poll(() => peeked.value?.name).toBe('Two');
+    expect(client.peek(GetFreshItem, params)!.isStale).toBe(false);
+
+    const fetched = inContext(client, () => fetchQuery(GetFreshItem, params));
+    activate(client, () => fetched.value);
+    disposePeek();
+    await sleep(20);
+    expect(fetched.value!.name).toBe('Two');
+    expect(mockFetch.calls).toHaveLength(2);
   });
 
   it('hands a persisted hit to a reader that mounts later, which refetches only if stale', async () => {
