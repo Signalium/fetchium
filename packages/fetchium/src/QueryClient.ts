@@ -4,6 +4,7 @@ import {
   EntityDef,
   MutationEvent,
   QueryPromise,
+  QueryResult,
   ComplexTypeDef,
   InternalTypeDef,
   QUERY_ID,
@@ -33,11 +34,14 @@ import {
   type QueryParams,
   type PreloadedEntityMap,
   type ActivitySource,
+  type CachedQuery,
+  type MaybePromise,
   queryKeyFor,
+  extractParamsForKey,
 } from './query-types.js';
 import { SyncQueryStore, MemoryPersistentStore } from './stores/sync.js';
 import type { ExtractType } from './types.js';
-import type { Optionalize, Signalize } from './type-utils.js';
+import type { HasRequiredKeys, Optionalize, Signalize } from './type-utils.js';
 import { OptimisticLayers } from './optimistic.js';
 
 /** Options for `new QueryClient(config)`. Every key also reaches queries and mutations as `this.context`. */
@@ -102,6 +106,16 @@ export interface PrefetchOptions {
 }
 
 export const DEFAULT_PREFETCH_TTL = 10_000;
+
+/** A cached query as `QueryClient.peek` found it. */
+export interface QueryPeekResult<T extends Query> {
+  /** The value a `useQuery` reader gets. */
+  value: QueryResult<T>;
+  /** When the data was fetched, in epoch milliseconds. An invalidation doesn't change it. */
+  updatedAt: number;
+  /** Older than the query's `staleTime`, or invalidated. */
+  isStale: boolean;
+}
 
 /** How long a hold outlives its fetch when no reader commits (abandoned tree). */
 const SUSPENSE_HOLD_TTL = 10_000;
@@ -174,6 +188,8 @@ export class QueryClient {
   /** Leases `retain()` took inside a reactive computation, by computation and run. */
   private reactiveLeases = new WeakMap<object, { run: number; releases: Array<() => void> }>();
   private warnedReactiveRetain = false;
+  /** The last cache load returned a promise, so `peek` doesn't load. */
+  private storeLoadsAsync = false;
   /** `useSuspenseQuery` cold-miss leases, by query key. */
   private suspenseHolds = new Map<number, SuspenseHold>();
   /** Keys whose last cold failure expired unclaimed. The next one waits `SUSPENSE_HOLD_TTL` for a slow reader. */
@@ -387,8 +403,41 @@ export class QueryClient {
     if (!this.destroyed) this.store.deleteQuery(queryKey);
   }
 
-  loadCachedQuery(queryDef: QueryDefinition<QueryParams | undefined, unknown, unknown>, queryKey: number) {
-    return this.store.loadQuery(queryDef as any, queryKey);
+  loadCachedQuery(
+    queryDef: QueryDefinition<QueryParams | undefined, unknown, unknown>,
+    queryKey: number,
+  ): MaybePromise<CachedQuery | undefined> {
+    const loaded = this.store.loadQuery(queryDef as any, queryKey);
+    this.storeLoadsAsync = typeof (loaded as { then?: unknown } | undefined)?.then === 'function';
+    return loaded;
+  }
+
+  /**
+   * A cache load that doesn't wait: `undefined` on a miss, a corrupt record, or a store that loads asynchronously.
+   * @internal
+   */
+  loadCachedQueryNow(
+    queryDef: QueryDefinition<QueryParams | undefined, unknown, unknown>,
+    storageKey: number,
+  ): CachedQuery | undefined {
+    if (this.storeLoadsAsync) return undefined;
+    let loaded: MaybePromise<CachedQuery | undefined>;
+    try {
+      loaded = this.loadCachedQuery(queryDef, storageKey);
+    } catch (error) {
+      this.discardCorruptCache(error, storageKey);
+      return undefined;
+    }
+    if (!this.storeLoadsAsync) return loaded as CachedQuery | undefined;
+    // Its result would land after the caller returned.
+    (loaded as Promise<unknown>).then(undefined, noop);
+    return undefined;
+  }
+
+  /** @internal */
+  discardCorruptCache(error: unknown, storageKey: number): void {
+    this.deleteQuery(storageKey);
+    this.context.log?.warn?.('Failed to initialize query, the query cache may be corrupted or invalid', error);
   }
 
   /**
@@ -434,6 +483,34 @@ export class QueryClient {
       this.queryInstances.set(queryKey, queryInstance as QueryInstance<any>);
     }
     return queryInstance.peekRelay as QueryPromise<T>;
+  }
+
+  /**
+   * Returns the query's cached data now, from memory or a synchronous store, without fetching, subscribing or
+   * activating it. `undefined` when nothing is cached, or when only an async store could have it.
+   */
+  peek<T extends Query>(
+    QueryClass: new () => T,
+    ...args: HasRequiredKeys<ExtractType<T['params']>> extends true
+      ? [params: Optionalize<Signalize<ExtractType<T['params']>>>]
+      : [params?: Optionalize<Signalize<ExtractType<T['params']>>> | undefined]
+  ): QueryPeekResult<T> | undefined {
+    if (this.destroyed) return undefined;
+    const params = args[0];
+    const def = QueryDefinition.for(QueryClass);
+    const queryKey = queryKeyFor(def, params);
+    const instance = this.queryInstances.get(queryKey) as QueryInstance<T> | undefined;
+    if (instance !== undefined) return instance.peekNow();
+
+    // Load before creating an instance, so a miss leaves nothing behind.
+    const cached = this.loadCachedQueryNow(def, queryKeyFor(def, extractParamsForKey(params as QueryParams)));
+    if (cached === undefined) return undefined;
+    const created = new QueryInstance<T>(def, this, queryKey, params as QueryParams | undefined);
+    this.queryInstances.set(queryKey, created as QueryInstance<any>);
+    const result = created.peekNow(cached);
+    // The record didn't apply, so nothing schedules GC for this instance.
+    if (result === undefined) this.queryInstances.delete(queryKey);
+    return result;
   }
 
   // ======================================================
