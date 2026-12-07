@@ -9,6 +9,7 @@ import { RESTQueryAdapter } from '../rest/RESTQueryAdapter.js';
 import { fetchQuery, peekQuery, queryKeyForClass, Query } from '../query.js';
 import { QueryClient, QueryClientContext, type QueryClientConfig, type QueryStore } from '../QueryClient.js';
 import { GcManager } from '../GcManager.js';
+import { NetworkManager } from '../NetworkManager.js';
 import { hashValue } from 'signalium/utils';
 import { createMockFetch, sleep } from './utils.js';
 
@@ -585,6 +586,28 @@ describe('QueryClient.peek', () => {
     expect(client.peek(GetItemGc0, { id: '1' })).toBeUndefined();
     expect(client.queryInstances.size).toBe(0);
     expect(mockFetch.calls).toHaveLength(1);
+  });
+
+  it('leaves a query paused offline to its mounted reader, without loading or collecting it', async () => {
+    const kv = new MemoryPersistentStore();
+    const mockFetch = createMockFetch();
+    mockFetch.get('/peek-gc0/1', { name: 'Fetched' }, { delay: 50 });
+    const networkManager = new NetworkManager(true);
+    const client = makeClient(kv, mockFetch, { networkManager });
+    const fetched = inContext(client, () => fetchQuery(GetItemGc0, { id: '1' }));
+    const dispose = activate(client, () => fetched.value);
+
+    // Offline while the first fetch is in flight; another client fills the shared store.
+    networkManager.setNetworkStatus(false);
+    await sleep(10);
+    const writerFetch = createMockFetch();
+    writerFetch.get('/peek-gc0/1', { name: 'Stored' });
+    await persist(kv, writerFetch, GetItemGc0, { id: '1' });
+
+    expect(client.peek(GetItemGc0, { id: '1' })).toBeUndefined();
+    await sleep(20);
+    expect(inContext(client, () => fetchQuery(GetItemGc0, { id: '1' }))).toBe(fetched);
+    dispose();
   });
 
   it('returns undefined with an async store, and starts no load that later applies or fetches', async () => {

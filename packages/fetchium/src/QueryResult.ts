@@ -84,6 +84,8 @@ export class QueryInstance<T extends Query> {
 
   private _relayState: RelayState<QueryResult<T>> | undefined = undefined;
   private _isActive: boolean = false;
+  /** Paused (offline, or by `PauseSignalsProvider`) with its readers still subscribed, so GC isn't scheduled. */
+  private pausedWithReaders: boolean = false;
   /** A disabled consumer is reading `peekRelay`. Holds off GC like `_isActive`. */
   private _isPeeking: boolean = false;
   /** Storage key `peek()` last loaded the persistent cache for. */
@@ -225,6 +227,7 @@ export class QueryInstance<T extends Query> {
         // but skip GC, so resuming reuses the cached result instead of refetching.
         const deactivate = ({ isPausing = false }: DeactivateOptions = {}) => {
           this._isActive = false;
+          this.pausedWithReaders = isPausing;
           this.reconnectsAtDeactivate = this.queryClient.networkManager.reconnects;
 
           this.cancelDebounced();
@@ -287,6 +290,7 @@ export class QueryInstance<T extends Query> {
           }
 
           this._isActive = true;
+          this.pausedWithReaders = false;
           this.keptFetchSignal = undefined;
 
           const newExtractedParams = extractParamsForKey(this.params);
@@ -520,8 +524,8 @@ export class QueryInstance<T extends Query> {
     const extractedParams = extractParamsForKey(this.params);
     const storageKey = queryKeyFor(this.def, extractedParams);
     if (this.rootEntity === undefined || this.rootStorageKey !== storageKey) {
-      // An active query loads its own cache.
-      if (this._isActive) return undefined;
+      // An active or paused query loads its own cache.
+      if (this._isActive || this.pausedWithReaders) return undefined;
       cached ??= this.queryClient.loadCachedQueryNow(this.def, storageKey);
       if (cached === undefined) return undefined;
       this.applyPeeked(cached, extractedParams, storageKey, this.initialized, this.invalidations);
