@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { reactive } from 'signalium';
+import { reactive, watcher, withContexts } from 'signalium';
 import { t } from '../typeDefs.js';
 import { Entity } from '../proxy.js';
 import { RESTQuery, RESTMutation, RESTQueryAdapter } from '../rest/index.js';
-import { fetchQuery } from '../query.js';
+import { fetchQuery, peekQuery } from '../query.js';
 import { getMutation } from '../mutation.js';
-import { setupTestClient, testWithClient } from './utils.js';
+import { QueryClient, QueryClientContext } from '../QueryClient.js';
+import { SyncQueryStore, type MemoryPersistentStore } from '../stores/sync.js';
+import { createTestClient, setupTestClient, testWithClient } from './utils.js';
 
 class ResetPost extends Entity {
   __typename = t.typename('ResetPost');
@@ -36,12 +38,29 @@ class SetLiked extends RESTMutation {
 
 const post = { __typename: 'ResetPost', id: '1', title: 'Hello', liked: false };
 
+/** Settles its first cache read only when the test calls `resolve` or `reject`. */
+class HeldLoadStore extends SyncQueryStore {
+  resolve: (() => void) | undefined;
+  reject: ((error: Error) => void) | undefined;
+
+  override loadQuery(...args: Parameters<SyncQueryStore['loadQuery']>): any {
+    const loaded = super.loadQuery(...args);
+    if (this.resolve !== undefined) return Promise.resolve(loaded);
+    return new Promise((resolve, reject) => {
+      this.resolve = () => resolve(loaded);
+      this.reject = reject;
+    });
+  }
+}
+
 describe('QueryClient.reset()', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A flush left on the fake clock would hold Signalium's flush for the next test.
+    await vi.runAllTimersAsync();
     vi.useRealTimers();
   });
 
@@ -261,6 +280,171 @@ describe('QueryClient.reset()', () => {
       await vi.advanceTimersByTimeAsync(10);
       await settled;
       expect(entity.liked).toBe(false);
+    });
+  });
+
+  describe('a query from before', () => {
+    let subscribed = 0;
+
+    class GetLivePost extends RESTQuery {
+      readonly path = '/post';
+      readonly result = { post: t.entity(ResetPost) };
+
+      getConfig() {
+        return {
+          subscribe: () => {
+            subscribed++;
+            return () => {
+              subscribed--;
+            };
+          },
+        };
+      }
+    }
+
+    beforeEach(() => {
+      subscribed = 0;
+    });
+
+    /** A client reading `kv` through a `HeldLoadStore`, which holds an old session's `GetLivePost`. */
+    async function heldClient() {
+      const { client: seed, mockFetch, kv } = getClient();
+      mockFetch.get('/post', { post: { ...post, title: 'Old session' } });
+      await testWithClient(seed, async () => {
+        await fetchQuery(GetLivePost);
+      });
+      seed.destroy();
+      mockFetch.reset();
+      const store = new HeldLoadStore(kv);
+      const client = new QueryClient({
+        store,
+        adapters: [new RESTQueryAdapter({ fetch: mockFetch as any, baseUrl: 'http://localhost' })],
+      });
+      return { client, store, kv, mockFetch };
+    }
+
+    const storedTitle = (kv: MemoryPersistentStore): string | undefined => {
+      const reader = new QueryClient({ store: new SyncQueryStore(kv), adapters: [new RESTQueryAdapter()] });
+      const title = reader.peek(GetLivePost)?.value.post.title;
+      reader.destroy();
+      return title;
+    };
+
+    it('does not apply its cache read to the next session, or start from it', async () => {
+      const { client, store, mockFetch } = await heldClient();
+      mockFetch.get('/post', { post: { ...post, title: 'Old session' } });
+      mockFetch.get('/post/again', { post: { ...post, title: 'Next session' } });
+
+      try {
+        await testWithClient(client, async () => {
+          const aborted = expect(fetchQuery(GetLivePost)).rejects.toThrow();
+          client.reset();
+          await aborted;
+
+          const { post: entity } = await fetchQuery(GetPostAgain);
+          expect(entity.title).toBe('Next session');
+
+          store.resolve!();
+          await vi.advanceTimersByTimeAsync(0);
+          expect(entity.title).toBe('Next session');
+          expect(mockFetch.calls.map(c => c.url)).toEqual(['http://localhost/post/again']);
+          expect(subscribed).toBe(0);
+        });
+      } finally {
+        client.destroy();
+      }
+    });
+
+    it('does not delete what the next session saved when its cache read fails', async () => {
+      const { client, store, kv, mockFetch } = await heldClient();
+      mockFetch.get('/post', { post: { ...post, title: 'Next session' } }, { delay: 10 });
+
+      try {
+        await testWithClient(client, async () => {
+          const aborted = expect(fetchQuery(GetLivePost)).rejects.toThrow();
+          client.reset();
+          await aborted;
+          await fetchQuery(GetLivePost);
+          await vi.advanceTimersByTimeAsync(10);
+          expect(storedTitle(kv)).toBe('Next session');
+
+          store.reject!(new Error('read failed'));
+          await vi.advanceTimersByTimeAsync(0);
+          expect(storedTitle(kv)).toBe('Next session');
+          await vi.advanceTimersByTimeAsync(10);
+          expect(mockFetch.calls).toHaveLength(1);
+        });
+      } finally {
+        client.destroy();
+      }
+    });
+
+    it('does not delete what the next session saved when its disabled read fails', async () => {
+      const { client, store, kv, mockFetch } = await heldClient();
+      mockFetch.get('/post', { post: { ...post, title: 'Next session' } }, { delay: 10 });
+
+      try {
+        await testWithClient(client, async () => {
+          // What `useQuery(..., { enabled: false })` reads.
+          expect(peekQuery(GetLivePost, undefined).isPending).toBe(true);
+          client.reset();
+          await fetchQuery(GetLivePost);
+          await vi.advanceTimersByTimeAsync(10);
+          expect(storedTitle(kv)).toBe('Next session');
+
+          store.reject!(new Error('read failed'));
+          await vi.advanceTimersByTimeAsync(0);
+          expect(storedTitle(kv)).toBe('Next session');
+        });
+      } finally {
+        client.destroy();
+      }
+    });
+
+    it("does not evict the next session's query when its reader unmounts later", async () => {
+      const { client, mockFetch } = createTestClient({ evictionMultiplier: 0.001 });
+      mockFetch.get('/post', { post });
+      // Reads the query the way a mounted component does, until the returned unmount.
+      const mount = () => {
+        const w = withContexts([[QueryClientContext, client]], () => watcher(() => fetchQuery(GetLivePost).value));
+        const unmount = w.addListener(() => {});
+        void w.value;
+        return unmount;
+      };
+
+      try {
+        const before = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        client.reset();
+        const next = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subscribed).toBe(1);
+
+        before();
+        // Past two ticks of the default 5-minute GC bucket at this multiplier.
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(subscribed).toBe(1);
+        next();
+      } finally {
+        client.destroy();
+      }
+    });
+
+    it('does not resubscribe when its fetch settles after the reset', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post }, { delay: 10 });
+
+      await testWithClient(client, async () => {
+        const aborted = expect(fetchQuery(GetLivePost)).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(subscribed).toBe(1);
+
+        client.reset();
+        expect(subscribed).toBe(0);
+        await vi.advanceTimersByTimeAsync(10);
+        await aborted;
+        expect(subscribed).toBe(0);
+      });
     });
   });
 

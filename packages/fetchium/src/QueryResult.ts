@@ -467,7 +467,7 @@ export class QueryInstance<T extends Query> {
       }
       if (isThenable(loaded)) {
         loaded.then(apply, error => {
-          if (!this.stoppedByDestroy()) {
+          if (!this.stoppedByDestroy() && this.destroyCount === destroyCount) {
             this.queryClient.discardCorruptCache(error, storageKey);
           }
         });
@@ -606,8 +606,7 @@ export class QueryInstance<T extends Query> {
     this.initialized = true;
 
     let loaded: MaybePromise<CachedQuery | undefined>;
-    const storageKey = this.storageKey;
-    const fetchStarts = this.fetchStarts;
+    const { storageKey, fetchStarts, destroyCount } = this;
 
     const root = this.rootEntity;
     if (root !== undefined && this.rootStorageKey === storageKey) {
@@ -627,7 +626,8 @@ export class QueryInstance<T extends Query> {
     if (isThenable(loaded)) {
       loaded.then(
         cached => {
-          if (this.stoppedByDestroy()) return;
+          // `reset()` aborts without destroying, and the entities now belong to the next session.
+          if (this.stoppedByDestroy() || this.destroyCount !== destroyCount) return;
           if (this.storageKey === storageKey) {
             this.hydrate(cached);
             this.startSubscriptionAndFetch();
@@ -636,7 +636,7 @@ export class QueryInstance<T extends Query> {
           }
         },
         error => {
-          if (this.stoppedByDestroy()) return;
+          if (this.stoppedByDestroy() || this.destroyCount !== destroyCount) return;
           this.queryClient.discardCorruptCache(error, storageKey);
           if (this.storageKey === storageKey) {
             this.startSubscriptionAndFetch();
@@ -854,7 +854,8 @@ export class QueryInstance<T extends Query> {
           } finally {
             // In finally so reactive getConfig() reacts to error responses
             // (e.g. 404 → subscribe: undefined) even when applyData throws.
-            this.reconcileSubscription();
+            // Not after `reset()`, whose abort leaves the instance active.
+            if (this.destroyCount === destroyCount) this.reconcileSubscription();
           }
         },
         this.retryConfig,
@@ -895,6 +896,8 @@ export class QueryInstance<T extends Query> {
     if (this._isPeeking) {
       return;
     }
+    // Dropped by `reset()` or GC: eviction by this key would hit the instance that holds it now.
+    if (this.queryClient.queryInstances.get(this.queryKey) !== this) return;
     const gcTime = this.config?.gcTime ?? DEFAULT_GC_TIME;
     this.queryClient.gcManager.schedule(this.queryKey, gcTime, GcKeyType.Query);
   }

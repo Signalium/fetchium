@@ -324,6 +324,7 @@ It returns `{ value, updatedAt, isStale }`, or `undefined` when nothing is cache
 - Every query, mutation, entity and optimistic layer is dropped.
 - The store keeps its records. Clear it too if the next session must not read them.
 - A mutation call started before the reset still resolves or rejects as its request did, but applies no effects, invalidations or rollbacks.
+- Drop query promises and results held from before the reset. One that is read again fetches into the next session.
 
 ---
 

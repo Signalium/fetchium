@@ -1153,6 +1153,7 @@ export class QueryClient {
    * optimistic layer. Adapters, the store and what it holds, and known entity
    * definitions are kept. A mutation call started before still settles as its
    * request did, but applies no effects, invalidations or rollbacks.
+   * Drop query promises held from before: one read again fetches into the next session.
    */
   reset(): void {
     this.generation++;
