@@ -143,6 +143,8 @@ To start a destination's query when the user taps, call `queryClient.prefetch(Qu
 
 To read cached data synchronously in a handler, without fetching or activating the query, call `queryClient.peek(QueryClass, params)`. It returns `{ value, updatedAt, isStale }`, or `undefined` when nothing is in memory or in a synchronous store.
 
+To start a new session on the same client, for example after a logout, call `queryClient.reset()`. It aborts in-flight queries and drops every query, mutation, entity and optimistic layer, but keeps the store's records. Mutation calls started before it apply nothing when they settle.
+
 ## React + Signalium Usage
 
 ```tsx

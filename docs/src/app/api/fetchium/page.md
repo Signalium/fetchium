@@ -253,6 +253,7 @@ Every config key, including keys this table does not list, also reaches query an
 | `prefetch`           | `(QueryClass, params?, { ttl? }?): () => void`       | Starts a query now and keeps it active for `ttl` ms (default `DEFAULT_PREFETCH_TTL`, 10 s). See below.                                       |
 | `retain`             | `(fn: () => unknown, { ttl? }?): () => void`         | Keeps the queries `fn` reads active until the returned `release` is called, or for `ttl` ms. See below.                                      |
 | `peek`               | `(QueryClass, params): QueryPeekResult \| undefined` | Returns the query's cached data now, without fetching, subscribing or activating it. See below.                                              |
+| `reset`              | `(): void`                                           | Starts an empty session on the same client. See below.                                                                                       |
 | `destroy`            | `(): void`                                           | Tears down the GC manager, network manager, and all caches, releases outstanding leases, and unsubscribes the store listeners it registered. |
 
 #### `prefetch` and `retain`
@@ -314,6 +315,15 @@ It returns `{ value, updatedAt, isStale }`, or `undefined` when nothing is cache
 | Nowhere, past `cacheTime`, or unparseable        | Returns `undefined` and keeps nothing. An unparseable record is deleted.                                                                                           |
 
 `peek` is a one-shot read. Inside a reactive computation it doesn't read the query's promise, so it doesn't activate the query. To render cached data that follows the query, use `useQuery(QueryClass, params, { enabled: false })`, which also waits for an asynchronous store. After `destroy()`, `peek` returns `undefined`.
+
+#### `reset`
+
+`reset` empties the client for a new session, for example after a logout, and keeps it usable. Adapters, the network and GC managers, and the store listeners stay.
+
+- In-flight queries are aborted and their promises reject. Leases from `retain` and `prefetch` are released.
+- Every query, mutation, entity and optimistic layer is dropped.
+- The store keeps its records. Clear it too if the next session must not read them.
+- A mutation call started before the reset still resolves or rejects as its request did, but applies no effects, invalidations or rollbacks.
 
 ---
 
