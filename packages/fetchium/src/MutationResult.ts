@@ -41,6 +41,9 @@ export class MutationResultImpl<Request, Result> {
   private createTask(): ReactiveTask<Result, [Request]> {
     return task(
       async (request: Request): Promise<Result> => {
+        const qc = this.queryClient;
+        // After `reset()`, this call's writes would land in the next session.
+        const generation = qc.generation;
         if (!this.def.optimisticUpdates) {
           if (this._inFlight) {
             throw new Error('A mutation is already in progress. Await the previous call before starting a new one.');
@@ -51,7 +54,7 @@ export class MutationResultImpl<Request, Result> {
 
             const parsed = this.validateResponse(response);
 
-            this.processEffects(request, parsed.value, parsed.rawValues);
+            if (qc.generation === generation) this.processEffects(request, parsed.value, parsed.rawValues);
 
             return parsed.value;
           } finally {
@@ -62,16 +65,17 @@ export class MutationResultImpl<Request, Result> {
         // `run()` can be called from a reactive function that read these entities, which
         // must not be written during that synchronous run.
         await undefined;
-        const layers = this.queryClient.optimisticLayers;
+        const layers = qc.optimisticLayers;
         const owner = {};
-        const undos = this.applyOptimisticEffects(owner, request);
+        const undos = qc.generation === generation ? this.applyOptimisticEffects(owner, request) : [];
         let parsed: ParsedMutationResponse<Result>;
         try {
           parsed = this.validateResponse(await this.executeWithRetry(request));
         } catch (e) {
-          layers.rollback(owner, undos);
+          if (qc.generation === generation) layers.rollback(owner, undos);
           throw e;
         }
+        if (qc.generation !== generation) return parsed.value;
         try {
           this.processEffects(request, parsed.value, parsed.rawValues, owner);
         } finally {

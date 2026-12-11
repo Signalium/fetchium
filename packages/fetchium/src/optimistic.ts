@@ -129,6 +129,10 @@ export class OptimisticLayers {
     }
   }
 
+  clear(): void {
+    this.states.clear();
+  }
+
   /** Undoes `owner`'s writes after its request fails, newest first. */
   rollback(owner: object, undos: OptimisticUndo[]): void {
     const qc = this.qc;

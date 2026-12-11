@@ -167,6 +167,8 @@ export class QueryClient {
   currentParseId: number = 0;
   /** Set first by `destroy()`. Gates store writes and new requests. */
   destroyed: boolean = false;
+  /** Bumped by `reset()`. A mutation call or query started under an older value writes nothing. @internal */
+  generation: number = 0;
   /** Without `store.onDelete`, `_persisted` cannot be trusted. */
   storeReportsDeletes: boolean = false;
   /** With `store.onPersisted`, `_persisted` is set on acknowledgement, not by `save()`. */
@@ -1145,14 +1147,35 @@ export class QueryClient {
     matcher.routeEvent(typename, data, entityKey, eventType, onMatch, deleteData, dryRun);
   }
 
-  destroy(): void {
-    this.destroyed = true;
+  /**
+   * Starts an empty session and keeps the client usable. Aborts in-flight
+   * queries, releases leases, and drops every query, mutation, entity and
+   * optimistic layer. Adapters, the store and what it holds, and known entity
+   * definitions are kept. A mutation call started before still settles as its
+   * request did, but applies no effects, invalidations or rollbacks. A query
+   * promise from before never fetches again: it keeps its last value, or rejects.
+   */
+  reset(): void {
+    this.generation++;
     for (const key of [...this.suspenseHolds.keys()]) this.releaseSuspenseHold(key);
     this.unclaimedFailures.clear();
     for (const release of [...this.leases]) release();
     clearTimeout(this.staggerTimer);
     this.staggerTimer = undefined;
     this.staggerQueue.clear();
+    for (const instance of this.queryInstances.values()) instance.abortForDestroy();
+    this.queryInstances.clear();
+    this.mutationInstances.clear();
+    this.discardDeferredWrites();
+    this.optimisticLayers.clear();
+    this.entityMap.clear();
+    // Live collections of the dropped entities would otherwise keep receiving events.
+    this.constraintRegistry.clear();
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.reset();
     this.networkUnsubscribe?.();
     for (const off of this.storeUnsubscribes) off();
     this.storeUnsubscribes = [];
@@ -1162,11 +1185,6 @@ export class QueryClient {
       adapter.destroy?.();
     }
     this.adapters.clear();
-    for (const instance of this.queryInstances.values()) instance.abortForDestroy();
-    this.queryInstances.clear();
-    this.mutationInstances.clear();
-    this.entityMap.clear();
-    this.constraintRegistry.clear();
     this.typenameRegistry.clear();
     this.mergedDefCache.clear();
   }

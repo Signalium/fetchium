@@ -342,6 +342,8 @@ Optimistic mutations can be run again while a call is in flight, for example a l
 
 Mutations without `optimisticUpdates` still reject a second `run()` while one is in flight.
 
+A call started before `queryClient.reset()` applies nothing when it settles: no effects, invalidations or rollbacks.
+
 {% callout type="warning" %}
 Optimistic updates work best for simple, predictable changes --- toggling a boolean, incrementing a counter, updating a text field. For complex mutations where the server may transform the data significantly (e.g., generating slugs, computing derived fields), consider waiting for the real response instead.
 {% /callout %}
