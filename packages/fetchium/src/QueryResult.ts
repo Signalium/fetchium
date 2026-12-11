@@ -113,6 +113,8 @@ export class QueryInstance<T extends Query> {
   private firstFetchController: AbortController | undefined = undefined;
   /** Bumped by `abortForDestroy()` so a late response is dropped. */
   private destroyCount: number = 0;
+  /** The client's `generation` at creation. A handle kept across `reset()` is stopped like one after `destroy()`. */
+  private readonly generation: number;
   private firstFetchWindow: number = 0;
   /** The next activation refetches instead of showing the AbortError. */
   private abortedByDeactivation: boolean = false;
@@ -197,6 +199,7 @@ export class QueryInstance<T extends Query> {
   ) {
     this.def = def;
     this.queryClient = queryClient;
+    this.generation = queryClient.generation;
     this.reconnectsAtLastFetch = queryClient.networkManager.reconnects;
     this.queryKey = queryKey;
     this.params = params;
@@ -626,7 +629,7 @@ export class QueryInstance<T extends Query> {
     if (isThenable(loaded)) {
       loaded.then(
         cached => {
-          // `reset()` aborts without destroying, and the entities now belong to the next session.
+          // Collected meanwhile: the entities may now belong to the instance that replaced it.
           if (this.stoppedByDestroy() || this.destroyCount !== destroyCount) return;
           if (this.storageKey === storageKey) {
             this.hydrate(cached);
@@ -750,7 +753,7 @@ export class QueryInstance<T extends Query> {
   private reconcileSubscription(): void {
     // A fetch aborted by deactivate() still reaches this from runQuery's
     // finally. Subscribing then would leave a subscription nothing tears down.
-    if (!this._isActive || this.queryClient.destroyed) return;
+    if (!this._isActive || this.isStopped()) return;
 
     const subscribeFn = this.config?.subscribe;
     if (subscribeFn === this.lastSubscribeFn) return;
@@ -854,8 +857,7 @@ export class QueryInstance<T extends Query> {
           } finally {
             // In finally so reactive getConfig() reacts to error responses
             // (e.g. 404 → subscribe: undefined) even when applyData throws.
-            // Not after `reset()`, whose abort leaves the instance active.
-            if (this.destroyCount === destroyCount) this.reconcileSubscription();
+            this.reconcileSubscription();
           }
         },
         this.retryConfig,
@@ -935,7 +937,7 @@ export class QueryInstance<T extends Query> {
     const run = (): void => {
       if (this.pendingRestart !== run) return;
       this.pendingRestart = undefined;
-      if (controller.signal.aborted || this.queryClient.destroyed) {
+      if (controller.signal.aborted || this.isStopped()) {
         reject(controller.signal.reason ?? abortError());
         return;
       }
@@ -1099,16 +1101,20 @@ export class QueryInstance<T extends Query> {
     }
   }
 
-  /** After `destroy()`: starts nothing, and rejects a pending relay. */
+  private isStopped(): boolean {
+    return this.queryClient.destroyed || this.queryClient.generation !== this.generation;
+  }
+
+  /** After `destroy()` or `reset()`: starts nothing, and rejects a pending relay. */
   private stoppedByDestroy(): boolean {
-    if (!this.queryClient.destroyed) return false;
+    if (!this.isStopped()) return false;
     if (this._relayState?.isPending) this._relayState.setError(abortError());
     return true;
   }
 
   /** For an instance `destroy()` missed (collected, then read again). Aborting ends its retries too. */
   private throwIfDestroyed(): void {
-    if (!this.queryClient.destroyed) return;
+    if (!this.isStopped()) return;
     this.abortForDestroy();
     throw abortError();
   }
@@ -1179,7 +1185,7 @@ export class QueryInstance<T extends Query> {
   };
 
   private get hasNext(): boolean {
-    if (this.rootEntity === undefined || !this._executionCtx || this.queryClient.destroyed) return false;
+    if (this.rootEntity === undefined || !this._executionCtx || this.isStopped()) return false;
     const adapter = this.queryClient.getAdapter(this.def.statics.adapterClass);
     if (!adapter.hasNext) return false;
     this._executionCtx.resultData = this.rootEntity.data;

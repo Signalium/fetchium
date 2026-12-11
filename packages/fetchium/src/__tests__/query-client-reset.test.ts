@@ -430,6 +430,45 @@ describe('QueryClient.reset()', () => {
       }
     });
 
+    it('fetches and writes nothing when read again after the reset, and keeps its last value', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post: { ...post, title: 'Old session' } });
+      mockFetch.get('/post/again', { post: { ...post, title: 'Next session' } });
+      // What the kept query would fetch if it ran.
+      mockFetch.get('/post', { post: { ...post, title: 'Stale' } });
+      const kept = withContexts([[QueryClientContext, client]], () => fetchQuery(GetLivePost));
+      // Reads the kept promise the way a mounted component does, until `unmount`.
+      const mount = () => {
+        const w = watcher(() => kept.value?.post.title);
+        const unmount = w.addListener(() => {});
+        void w.value;
+        return { unmount, title: () => w.value };
+      };
+
+      const before = mount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(before.title()).toBe('Old session');
+      before.unmount();
+      await vi.advanceTimersByTimeAsync(0);
+
+      client.reset();
+      let entity!: { title: string };
+      await testWithClient(client, async () => {
+        entity = (await fetchQuery(GetPostAgain)).post;
+      });
+      expect(entity.title).toBe('Next session');
+
+      // Past the reactivation grace, so a live query would refetch.
+      await vi.advanceTimersByTimeAsync(60_000);
+      const after = mount();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(entity.title).toBe('Next session');
+      expect(mockFetch.calls.map(c => c.url)).toEqual(['http://localhost/post', 'http://localhost/post/again']);
+      expect(subscribed).toBe(0);
+      expect(after.title()).toBe('Old session');
+      after.unmount();
+    });
+
     it('does not resubscribe when its fetch settles after the reset', async () => {
       const { client, mockFetch } = getClient();
       mockFetch.get('/post', { post }, { delay: 10 });

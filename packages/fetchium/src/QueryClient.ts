@@ -167,7 +167,7 @@ export class QueryClient {
   currentParseId: number = 0;
   /** Set first by `destroy()`. Gates store writes and new requests. */
   destroyed: boolean = false;
-  /** Bumped by `reset()`. A mutation call started under an older value writes nothing when it settles. @internal */
+  /** Bumped by `reset()`. A mutation call or query started under an older value writes nothing. @internal */
   generation: number = 0;
   /** Without `store.onDelete`, `_persisted` cannot be trusted. */
   storeReportsDeletes: boolean = false;
@@ -1152,8 +1152,8 @@ export class QueryClient {
    * queries, releases leases, and drops every query, mutation, entity and
    * optimistic layer. Adapters, the store and what it holds, and known entity
    * definitions are kept. A mutation call started before still settles as its
-   * request did, but applies no effects, invalidations or rollbacks.
-   * Drop query promises held from before: one read again fetches into the next session.
+   * request did, but applies no effects, invalidations or rollbacks. A query
+   * promise from before never fetches again: it keeps its last value, or rejects.
    */
   reset(): void {
     this.generation++;
