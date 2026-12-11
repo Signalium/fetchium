@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { reactive, withContexts } from 'signalium';
 import { SyncQueryStore, MemoryPersistentStore } from '../stores/sync.js';
 import { QueryClient, QueryClientContext } from '../QueryClient.js';
@@ -107,6 +107,11 @@ class MockTopicQueryAdapter extends TopicQueryAdapter {
   /** Test helper: pre-fulfill a topic before any consumer mounts. */
   preload(topic: string, data: unknown): void {
     this.fulfillTopic(topic, data);
+  }
+
+  /** Test helper: pre-reject a topic before any consumer mounts. */
+  preloadError(topic: string, error: unknown): void {
+    this.rejectTopic(topic, error);
   }
 
   subscribe(topic: string): void {
@@ -579,6 +584,8 @@ describe('TopicQuery', () => {
 
         expect(relay.isResolved).toBe(true);
         expect(relay.value!.items[0].value).toBe(50000);
+        // The subscription starts on the activation's start microtask.
+        await sleep(0);
         expect(adapter.subscribeCalls.get('prices:preloaded')).toBe(1);
         expect(adapter.unsubscribeCalls.get('prices:preloaded')).toBeUndefined();
       });
@@ -587,6 +594,92 @@ describe('TopicQuery', () => {
 
       expect(adapter.subscribeCalls.get('prices:preloaded')).toBe(1);
       expect(adapter.unsubscribeCalls.get('prices:preloaded')).toBe(1);
+    });
+
+    it('should have a pre-fulfilled topic value on the first read, without a send', async () => {
+      const adapter = client.getAdapter(MockTopicQueryAdapter) as MockTopicQueryAdapter;
+      const send = vi.spyOn(adapter, 'send');
+
+      class GetPrices extends MockTopicQuery {
+        topic = 'prices:sync';
+        result = {
+          items: t.array(t.entity(TopicPrice)),
+        };
+      }
+
+      adapter.preload('prices:sync', {
+        items: [{ __typename: 'TopicPrice', id: '1', token: 'BTC', value: 50000, change24h: 2.5 }],
+      });
+
+      await testWithClient(client, async () => {
+        const relay = fetchQuery(GetPrices);
+        expect(relay.isPending).toBe(false);
+        expect(relay.value!.items[0].value).toBe(50000);
+
+        await sleep(10);
+        expect(adapter.subscribeCalls.get('prices:sync')).toBe(1);
+        expect(send).not.toHaveBeenCalled();
+
+        mockStream.pushUpdate('prices:sync', {
+          type: 'update',
+          typename: 'TopicPrice',
+          data: { __typename: 'TopicPrice', id: '1', value: 51000 },
+        });
+        await sleep(10);
+        expect(relay.value!.items[0].value).toBe(51000);
+      });
+    });
+
+    it('should prefer a pre-fulfilled topic over the stored value', async () => {
+      class GetPrices extends MockTopicQuery {
+        topic = 'prices:stored';
+        result = {
+          items: t.array(t.entity(TopicPrice)),
+        };
+      }
+      const price = (value: number) => ({
+        items: [{ __typename: 'TopicPrice', id: '1', token: 'BTC', value, change24h: 0 }],
+      });
+      const kv = new MemoryPersistentStore();
+      const makeClient = () => {
+        const adapter = new MockTopicQueryAdapter(new MockStream(), mockFetch as any);
+        return { adapter, client: new QueryClient({ store: new SyncQueryStore(kv), adapters: [adapter] } as any) };
+      };
+
+      const first = makeClient();
+      first.adapter.preload('prices:stored', price(1));
+      await testWithClient(first.client, async () => {
+        await fetchQuery(GetPrices);
+      });
+      first.client.destroy();
+
+      const second = makeClient();
+      second.adapter.preload('prices:stored', price(2));
+      await testWithClient(second.client, async () => {
+        const relay = fetchQuery(GetPrices);
+        expect(relay.value!.items[0].value).toBe(2);
+      });
+      second.client.destroy();
+    });
+
+    it('should keep a pre-rejected topic pending on the first read, then reject', async () => {
+      const adapter = client.getAdapter(MockTopicQueryAdapter) as MockTopicQueryAdapter;
+
+      class GetPrices extends MockTopicQuery {
+        topic = 'prices:rejected';
+        result = {
+          items: t.array(t.entity(TopicPrice)),
+        };
+      }
+
+      adapter.preloadError('prices:rejected', new TopicNotFoundError('prices:rejected'));
+
+      await testWithClient(client, async () => {
+        const relay = fetchQuery(GetPrices);
+        expect(relay.isPending).toBe(true);
+
+        await expect(relay).rejects.toBeInstanceOf(TopicNotFoundError);
+      });
     });
 
     it('should maintain entity identity across queries sharing entities', async () => {
