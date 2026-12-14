@@ -618,6 +618,8 @@ export class QueryInstance<T extends Query> {
       // Newer than any cached value, and what the first send() would return.
       this.relayState.value = topicValue;
       this.skipFirstFetch = true;
+      // Counts as this activation's fetch, so a late peek() cache read can't overwrite it.
+      this.fetchStarts++;
       loaded = undefined;
     } else if (root !== undefined && this.rootStorageKey === storageKey) {
       // A peek already loaded these params. Keep an invalidation made since.
@@ -695,6 +697,7 @@ export class QueryInstance<T extends Query> {
   private adoptParams(extractedParams: Record<string, unknown> | undefined, storageKey: number): void {
     this.currentParams = extractedParams as QueryParams;
     this.storageKey = storageKey;
+    this.skipFirstFetch = false;
     this._queryId = extractedParams !== undefined ? hashValue(extractedParams) : 0;
     // The timestamp is the old params' data. Force a refetch. Before activation it's only an
     // invalidation of the old params, which the new params' cached data mustn't inherit.
@@ -828,6 +831,7 @@ export class QueryInstance<T extends Query> {
   private applyFulfilledTopic(): QueryResult<T> | undefined {
     const adapter = this.queryClient.getAdapter(this.def.statics.adapterClass);
     if (!(adapter instanceof TopicQueryAdapter)) return undefined;
+    const previousUpdatedAt = this.updatedAt;
     try {
       const fulfilled = adapter._fulfilledData(this.getOrCreateExecutionContext());
       if (fulfilled === undefined) return undefined;
@@ -838,6 +842,7 @@ export class QueryInstance<T extends Query> {
       return result;
     } catch {
       // The first send() returns the same data and reports the error.
+      this.updatedAt = previousUpdatedAt;
       return undefined;
     }
   }
