@@ -42,6 +42,11 @@ class GcBucket {
     this._nextFlush.delete(key);
   }
 
+  clear(): void {
+    this._currentFlush.clear();
+    this._nextFlush.clear();
+  }
+
   private _tick = (): void => {
     const { _currentFlush, _nextFlush, _onEvict } = this;
     for (const [key, type] of _currentFlush) {
@@ -102,6 +107,12 @@ export class GcManager {
     this._buckets.get(gcTime)?.cancel(key);
   }
 
+  /** Drops every pending eviction. The client keeps working. */
+  clear(): void {
+    for (const bucket of this._buckets.values()) bucket.clear();
+    this._nextTickEntries.clear();
+  }
+
   private _flushNextTick = (): void => {
     const { _nextTickEntries, _onEvict } = this;
     this._nextTickScheduled = false;
@@ -125,5 +136,6 @@ export class GcManager {
 export class NoOpGcManager {
   schedule(_key: number, _gcTime: number, _type: GcKeyType): void {}
   cancel(_key: number, _gcTime: number): void {}
+  clear(): void {}
   destroy(): void {}
 }

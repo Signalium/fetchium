@@ -766,6 +766,8 @@ export class QueryInstance<T extends Query> {
 
     const ctx = this._executionCtx;
     this.unsubscribe = subscribeFn.call(ctx, (event: import('./types.js').MutationEvent) => {
+      // A push after `reset()` or a late one after unsubscribe would land in the next session.
+      if (this.isStopped()) return;
       this.notePush();
       // Collections register under their parent entity's key, so the query key
       // matches nothing. Undefined until the first apply: no collection yet.
@@ -894,6 +896,7 @@ export class QueryInstance<T extends Query> {
   }
 
   private scheduleGc(): void {
+    if (this.isStopped()) return;
     // A disabled consumer still shows the cached value. Its deactivation schedules GC.
     if (this._isPeeking) {
       return;

@@ -79,7 +79,8 @@ export class MutationResultImpl<Request, Result> {
         try {
           this.processEffects(request, parsed.value, parsed.rawValues, owner);
         } finally {
-          layers.release(owner, undos);
+          // An effect may have called `reset()`.
+          if (qc.generation === generation) layers.release(owner, undos);
         }
         return parsed.value;
       },

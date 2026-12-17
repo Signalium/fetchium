@@ -192,6 +192,65 @@ describe('QueryClient.reset()', () => {
     });
   });
 
+  it('does not route an entity back into the next session when a delete from before fails', async () => {
+    const { client, mockFetch } = getClient();
+
+    class RerouteItem extends Entity {
+      __typename = t.typename('RerouteItem');
+      id = t.id;
+      listId = t.string;
+      name = t.string;
+    }
+
+    class RerouteList extends Entity {
+      __typename = t.typename('RerouteList');
+      id = t.id;
+      items = t.liveArray(RerouteItem, { constraints: { listId: (this as any).id } });
+    }
+
+    class GetRerouteList extends RESTQuery {
+      readonly path = '/list';
+      readonly result = { list: t.entity(RerouteList) };
+    }
+
+    // The next session reads the deleted item on its own, outside the list.
+    class GetRerouteListAndItem extends RESTQuery {
+      readonly path = '/list/again';
+      readonly result = { list: t.entity(RerouteList), item: t.entity(RerouteItem) };
+    }
+
+    class RemoveItem extends RESTMutation {
+      readonly path = '/items/remove';
+      readonly params = { id: t.id };
+      readonly optimisticUpdates = true;
+      readonly config = { retry: false as const };
+      readonly effects = { deletes: [[RerouteItem, this.params.id] as const] };
+    }
+
+    const a = { __typename: 'RerouteItem', id: 'a', listId: 'l1', name: 'A' };
+    const b = { __typename: 'RerouteItem', id: 'b', listId: 'l1', name: 'B' };
+    mockFetch.get('/list', { list: { __typename: 'RerouteList', id: 'l1', items: [a, b] } });
+    mockFetch.get('/list/again', { list: { __typename: 'RerouteList', id: 'l1', items: [a] }, item: b });
+    mockFetch.post('/items/remove', {}, { error: new Error('offline'), delay: 10 });
+
+    await testWithClient(client, async () => {
+      await fetchQuery(GetRerouteList);
+      const pending = getMutation(RemoveItem).run({ id: 'b' });
+      await vi.advanceTimersByTimeAsync(0);
+
+      client.reset();
+      const { list, item } = await fetchQuery(GetRerouteListAndItem);
+      const names = reactive(() => list.items.map(i => i.name));
+      expect(names()).toEqual(['A']);
+
+      const settled = expect(pending).rejects.toThrow('offline');
+      await vi.advanceTimersByTimeAsync(10);
+      await settled;
+      expect(names()).toEqual(['A']);
+      expect(item.name).toBe('B');
+    });
+  });
+
   it('applies no effects or invalidations from an optimistic call from before that succeeds', async () => {
     const { client, mockFetch } = getClient();
 
@@ -485,6 +544,82 @@ describe('QueryClient.reset()', () => {
         expect(subscribed).toBe(0);
       });
     });
+  });
+
+  it("does not evict the next session's query by a GC entry from before", async () => {
+    class GetGcPost extends RESTQuery {
+      readonly path = '/post';
+      readonly result = { post: t.entity(ResetPost) };
+      readonly config = { gcTime: 1 };
+    }
+
+    const { client, mockFetch } = createTestClient({ evictionMultiplier: 1 });
+    mockFetch.get('/post', { post });
+    try {
+      const w = withContexts([[QueryClientContext, client]], () => watcher(() => fetchQuery(GetGcPost).value));
+      const unmount = w.addListener(() => {});
+      void w.value;
+      await vi.advanceTimersByTimeAsync(0);
+      unmount();
+      await vi.advanceTimersByTimeAsync(0);
+      client.reset();
+
+      // One tick later the entry from before is due. Peeking doesn't activate, so nothing cancels it.
+      await vi.advanceTimersByTimeAsync(60_000);
+      client.peek(GetGcPost);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((client as any).queryInstances.size).toBe(1);
+    } finally {
+      client.destroy();
+    }
+  });
+
+  it("does not apply a push to a collected query's subscription after the reset", async () => {
+    const { client, mockFetch } = createTestClient({ evictionMultiplier: 1 });
+    mockFetch.get('/gc-post', { post: { __typename: 'ResetPost', id: '1', title: 'Old', liked: false } });
+    mockFetch.get('/post/again', { post: { ...post, title: 'Next' } });
+    let push: ((event: any) => void) | undefined;
+
+    class GetLiveGcPost extends RESTQuery {
+      readonly path = '/gc-post';
+      readonly result = { post: t.entity(ResetPost) };
+      getConfig() {
+        return {
+          gcTime: 0,
+          subscribe: (onEvent: (event: any) => void) => {
+            push = onEvent;
+            return () => {};
+          },
+        };
+      }
+    }
+
+    try {
+      const kept = withContexts([[QueryClientContext, client]], () => fetchQuery(GetLiveGcPost));
+      const mount = () => {
+        const w = watcher(() => kept.value);
+        const unmount = w.addListener(() => {});
+        void w.value;
+        return unmount;
+      };
+      mount()();
+      await vi.advanceTimersByTimeAsync(0);
+      // Collected, then read again: live but out of `queryInstances`, so `reset()` misses it.
+      const unmount = mount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(push).toBeDefined();
+
+      client.reset();
+      let entity!: { title: string };
+      await testWithClient(client, async () => {
+        entity = (await fetchQuery(GetPostAgain)).post;
+      });
+      push!({ type: 'update', typename: 'ResetPost', id: '1', data: { id: '1', title: 'Pushed' } });
+      expect(entity.title).toBe('Next');
+      unmount();
+    } finally {
+      client.destroy();
+    }
   });
 
   it('keeps the client usable through the same adapter, and rejects a query in flight', async () => {

@@ -685,12 +685,21 @@ export class QueryClient {
       current.settled = new Promise<void>(resolve => {
         relay.then(
           () => {
+            // Released meanwhile, as by `reset()`.
+            if (this.suspenseHolds.get(key) !== current) {
+              resolve();
+              return;
+            }
             current.done = true;
             this.unclaimedFailures.delete(key);
             this.expireSuspenseHold(key, current);
             resolve();
           },
           () => {
+            if (this.suspenseHolds.get(key) !== current) {
+              resolve();
+              return;
+            }
             current.done = true;
             // Dropped unless the retried render claims the error first.
             clearTimeout(current.timer);
@@ -1165,6 +1174,9 @@ export class QueryClient {
     this.staggerQueue.clear();
     for (const instance of this.queryInstances.values()) instance.abortForDestroy();
     this.queryInstances.clear();
+    // Pending evictions are by key, so they would hit the next session's query or entity.
+    this.gcManager.clear();
+    this.mutationParseContext = new ParseContext();
     this.mutationInstances.clear();
     this.discardDeferredWrites();
     this.optimisticLayers.clear();
