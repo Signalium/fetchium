@@ -225,7 +225,6 @@ describe('poll() factory', () => {
 
     it('stops polling when getConfig() switches subscribe to undefined after an error', async () => {
       const { client, mockFetch } = getClient();
-      let callCount = 0;
       class Item extends Entity {
         __typename = t.typename('PollStopItem');
         id = t.id;
@@ -233,21 +232,10 @@ describe('poll() factory', () => {
       }
 
       // First call: 200 OK with valid entity body so the poll subscriber installs.
-      mockFetch.get('/maybe-gone', () => {
-        callCount++;
-        return { __typename: 'PollStopItem', id: '1', name: 'ok' };
-      });
-      // Subsequent calls: 404 with an error body that does NOT match the entity
-      // shape, so applyData throws via parseEntities. reconcileSubscription
+      mockFetch.get('/maybe-gone', { __typename: 'PollStopItem', id: '1', name: 'ok' });
+      // Subsequent calls: 404, so send() throws RESTResponseError. reconcileSubscription
       // must still fire so the reactive getConfig sees the response transition.
-      mockFetch.get(
-        '/maybe-gone',
-        () => {
-          callCount++;
-          return { error: 'Not found' };
-        },
-        { status: 404 },
-      );
+      mockFetch.get('/maybe-gone', { error: 'Not found' }, { status: 404 });
 
       class GetMaybeGone extends RESTQuery {
         path = '/maybe-gone';
@@ -274,12 +262,12 @@ describe('poll() factory', () => {
 
         // Let the 100ms poll tick at least once so a 404 lands.
         await sleep(250);
-        const callsAtTerminal = callCount;
+        const callsAtTerminal = mockFetch.calls.length;
         expect(callsAtTerminal).toBeGreaterThan(1);
 
         // After the 404, subscribe becomes undefined; polling should stop.
         await sleep(400);
-        expect(callCount).toBe(callsAtTerminal);
+        expect(mockFetch.calls.length).toBe(callsAtTerminal);
       });
     });
   });

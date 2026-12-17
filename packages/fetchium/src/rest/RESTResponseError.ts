@@ -1,4 +1,4 @@
-/** A REST mutation's non-2xx response. `response` is left unread for callers that need the body. */
+/** A REST query's or mutation's non-2xx response. `response` is left unread for callers that need the body. */
 export class RESTResponseError extends Error {
   readonly status: number;
   readonly response: Response;

@@ -185,6 +185,11 @@ export class RESTQueryAdapter extends QueryAdapter {
     ctx.response = fetchResponse as unknown as Response;
     ctx.responseNotifier.notify();
 
+    // As in `sendMutation`: an app's `fetch` may return error responses instead of throwing.
+    if (!fetchResponse.ok) {
+      throw new RESTResponseError(fetchResponse);
+    }
+
     return fetchResponse.json();
   }
 

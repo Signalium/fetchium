@@ -99,6 +99,7 @@ class GetUser extends RESTQuery {
 - Use `get*()` methods (`getPath()`, `getHeaders()`, `getBody()`, `getSearchParams()`, `getConfig()`, `getRequestOptions()`) when you need **dynamic logic** (conditionals, computed values). Fields only support direct references and string interpolation.
 - **No arrow functions** for override methods. Arrow functions capture the wrong `this` (the template, not the resolved instance).
 - Custom protocols: extend `Query` directly, implement `send()` and `getIdentityKey()`.
+- A non-2xx response rejects a `RESTQuery` or `RESTMutation` with `RESTResponseError` (`status`, unread `response`), even if the app's `fetch` doesn't throw. Don't add per-query status checks. Every failure is retried by default; use `shouldRetry(error, attempt, status)` to stop on a 4xx.
 
 ## Mutation Conventions
 
