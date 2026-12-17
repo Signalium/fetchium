@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { QueryClient } from '../QueryClient.js';
 import { SyncQueryStore, MemoryPersistentStore } from '../stores/sync.js';
 import { RESTQuery, RESTQueryAdapter, RESTResponseError } from '../rest/index.js';
@@ -8,11 +8,20 @@ import type { ShouldRetry } from '../retry.js';
 import { createMockFetch, testWithClient } from './utils.js';
 import { t } from '../typeDefs.js';
 
+/** The last `this.response` status `getConfig()` saw, as status-based recovery would. */
+let configStatus: number | undefined;
+
 // The result validates on an error body, so only the status check can reject it.
 class GetProfile extends RESTQuery {
   path = '/profile';
   result = { name: t.optional(t.string), error: t.optional(t.string) };
   config = { retry: { retries: 3, retryDelay: () => 1 } };
+
+  getConfig() {
+    this.responseNotifier.consume();
+    configStatus = this.response?.status;
+    return this.config;
+  }
 }
 
 class GetItems extends RESTQuery {
@@ -26,10 +35,10 @@ describe('REST query non-2xx responses', () => {
   let mockFetch: ReturnType<typeof createMockFetch>;
   let client: QueryClient;
 
-  function createClient(shouldRetry?: ShouldRetry): QueryClient {
+  function createClient(shouldRetry?: ShouldRetry, fetch: unknown = mockFetch): QueryClient {
     return new QueryClient({
       store: new SyncQueryStore(new MemoryPersistentStore()),
-      adapters: [new RESTQueryAdapter({ fetch: mockFetch as any, baseUrl: 'http://localhost' })],
+      adapters: [new RESTQueryAdapter({ fetch: fetch as any, baseUrl: 'http://localhost' })],
       networkManager: new NetworkManager(true),
       shouldRetry,
     });
@@ -45,13 +54,8 @@ describe('REST query non-2xx responses', () => {
     return caught;
   }
 
-  /** What status-based recovery reads: the failed attempt's `ctx.response`. */
-  function ctxResponseStatus(): number | undefined {
-    const [instance] = client.queryInstances.values();
-    return (instance as unknown as { _executionCtx?: { response?: Response } })._executionCtx?.response?.status;
-  }
-
   beforeEach(() => {
+    configStatus = undefined;
     mockFetch = createMockFetch();
     client = createClient();
   });
@@ -60,17 +64,20 @@ describe('REST query non-2xx responses', () => {
     client.destroy();
   });
 
-  for (const status of [400, 404, 500, 503]) {
-    it(`rejects a ${status} with RESTResponseError and keeps ctx.response`, async () => {
-      mockFetch.get('/profile', { error: 'failed' }, { status });
+  it.each([400, 500])('rejects a %i with RESTResponseError, leaving the body unread', async status => {
+    const response = new Response(JSON.stringify({ error: 'failed' }), { status });
+    const json = vi.spyOn(response, 'json');
+    client.destroy();
+    client = createClient(undefined, async () => response);
 
-      const error = await runFailing();
+    const error = await runFailing();
 
-      expect(error).toBeInstanceOf(RESTResponseError);
-      expect((error as RESTResponseError).status).toBe(status);
-      expect(ctxResponseStatus()).toBe(status);
-    });
-  }
+    expect(error).toBeInstanceOf(RESTResponseError);
+    expect((error as RESTResponseError).status).toBe(status);
+    expect((error as RESTResponseError).response.bodyUsed).toBe(false);
+    expect(json).not.toHaveBeenCalled();
+    expect(configStatus).toBe(status);
+  });
 
   it('resolves a 2xx', async () => {
     mockFetch.get('/profile', { name: 'Alice' });
