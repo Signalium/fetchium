@@ -391,7 +391,14 @@ export class QueryInstance<T extends Query> {
           }
         };
 
-        update(true);
+        try {
+          update(true);
+        } catch (error) {
+          // A throwing activation never stores `deactivate`: undo the registration.
+          this._isActive = false;
+          this.queryClient.activeQueries.delete(this);
+          throw error;
+        }
 
         return {
           update,

@@ -400,11 +400,11 @@ describe('QueryClient.reset()', () => {
           client.reset();
           await aborted;
 
-          const { post: entity } = await fetchQuery(GetPostAgain);
-          expect(entity.title).toBe('Next session');
-
           store.resolve!();
           await vi.advanceTimersByTimeAsync(0);
+          expect((client as any).entityMap.instances.size).toBe(0);
+
+          const { post: entity } = await fetchQuery(GetPostAgain);
           expect(entity.title).toBe('Next session');
           expect(mockFetch.calls.map(c => c.url)).toEqual(['http://localhost/post/again']);
           expect(subscribed).toBe(0);
@@ -574,18 +574,41 @@ describe('QueryClient.reset()', () => {
     }
   });
 
-  it("does not apply a push to a collected query's subscription after the reset", async () => {
-    const { client, mockFetch } = createTestClient({ evictionMultiplier: 1 });
-    mockFetch.get('/gc-post', { post: { __typename: 'ResetPost', id: '1', title: 'Old', liked: false } });
+  it('does not count a query whose activation throws as active', async () => {
+    // Not registered, and can't be auto-instantiated: activation throws.
+    class UnregisteredAdapter extends RESTQueryAdapter {
+      constructor() {
+        super();
+        throw new Error('needs options');
+      }
+    }
+
+    class GetUnadapted extends RESTQuery {
+      static override adapter = UnregisteredAdapter;
+      readonly path = '/post';
+      readonly result = { post: t.entity(ResetPost) };
+    }
+
+    const { client } = getClient();
+    const query = withContexts([[QueryClientContext, client]], () => fetchQuery(GetUnadapted));
+    const w = watcher(() => query.value);
+    const unmount = w.addListener(() => {});
+    expect(() => w.value).toThrow('No adapter registered');
+    expect(client.activeQueries.size).toBe(0);
+    unmount();
+  });
+
+  it('does not apply a late subscription push after the reset', async () => {
+    const { client, mockFetch } = createTestClient();
+    mockFetch.get('/live-post', { post: { ...post, title: 'Old' } });
     mockFetch.get('/post/again', { post: { ...post, title: 'Next' } });
     let push: ((event: any) => void) | undefined;
 
-    class GetLiveGcPost extends RESTQuery {
-      readonly path = '/gc-post';
+    class GetPushedPost extends RESTQuery {
+      readonly path = '/live-post';
       readonly result = { post: t.entity(ResetPost) };
       getConfig() {
         return {
-          gcTime: 0,
           subscribe: (onEvent: (event: any) => void) => {
             push = onEvent;
             return () => {};
@@ -595,17 +618,10 @@ describe('QueryClient.reset()', () => {
     }
 
     try {
-      const kept = withContexts([[QueryClientContext, client]], () => fetchQuery(GetLiveGcPost));
-      const mount = () => {
-        const w = watcher(() => kept.value);
-        const unmount = w.addListener(() => {});
-        void w.value;
-        return unmount;
-      };
-      mount()();
-      await vi.advanceTimersByTimeAsync(0);
-      // Collected, then read again: live but out of `queryInstances`, so `reset()` misses it.
-      const unmount = mount();
+      const query = withContexts([[QueryClientContext, client]], () => fetchQuery(GetPushedPost));
+      const w = watcher(() => query.value);
+      const unmount = w.addListener(() => {});
+      void w.value;
       await vi.advanceTimersByTimeAsync(0);
       expect(push).toBeDefined();
 
