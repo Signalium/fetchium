@@ -156,6 +156,8 @@ export {
 export class QueryClient {
   entityMap: EntityStore;
   queryInstances = new Map<number, QueryInstance<any>>();
+  /** Includes a query GC dropped from `queryInstances` that a reader activated again. @internal */
+  readonly activeQueries = new Set<QueryInstance<any>>();
   mutationInstances = new Map<string, MutationResultImpl<unknown, unknown>>();
   /** @internal */
   readonly optimisticLayers: OptimisticLayers = new OptimisticLayers(this);
@@ -1172,8 +1174,11 @@ export class QueryClient {
     clearTimeout(this.staggerTimer);
     this.staggerTimer = undefined;
     this.staggerQueue.clear();
-    for (const instance of this.queryInstances.values()) instance.abortForDestroy();
+    // A collected query read again is only in `activeQueries`. Left armed, its unmount would end the next session's topic.
+    const stopped = new Set([...this.queryInstances.values(), ...this.activeQueries]);
+    for (const instance of stopped) instance.abortForDestroy();
     this.queryInstances.clear();
+    this.activeQueries.clear();
     // Pending evictions are by key, so they would hit the next session's query or entity.
     this.gcManager.clear();
     this.mutationParseContext = new ParseContext();

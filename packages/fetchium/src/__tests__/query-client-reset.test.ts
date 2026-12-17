@@ -622,6 +622,62 @@ describe('QueryClient.reset()', () => {
     }
   });
 
+  it("does not end the next session's topic when a collected query's reader unmounts after the reset", async () => {
+    const { client, mockFetch } = createTestClient({ evictionMultiplier: 1 });
+    mockFetch.get('/gc-post', { post });
+    mockFetch.get('/gc-post', { post });
+    // Tracks topics by name without refcounting, like the wallet's stream adapter.
+    const topics = new Set<string>();
+
+    class GetTopicPost extends RESTQuery {
+      readonly path = '/gc-post';
+      readonly result = { post: t.entity(ResetPost) };
+      getConfig() {
+        return {
+          gcTime: 0,
+          subscribe: () => {
+            topics.add('post');
+            return () => topics.delete('post');
+          },
+        };
+      }
+    }
+
+    const mount = (read: () => unknown) => {
+      const w = withContexts([[QueryClientContext, client]], () => watcher(read));
+      const unmount = w.addListener(() => {});
+      void w.value;
+      return unmount;
+    };
+
+    try {
+      const kept = withContexts([[QueryClientContext, client]], () => fetchQuery(GetTopicPost));
+      const first = mount(() => kept.value);
+      await vi.advanceTimersByTimeAsync(0);
+      first();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(client.queryInstances.size).toBe(0);
+      // Collected, then read again: live but out of `queryInstances`.
+      const before = mount(() => kept.value);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(topics.has('post')).toBe(true);
+
+      client.reset();
+      const next = mount(() => fetchQuery(GetTopicPost).value);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(topics.has('post')).toBe(true);
+
+      before();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(topics.has('post')).toBe(true);
+      next();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.activeQueries.size).toBe(0);
+    } finally {
+      client.destroy();
+    }
+  });
+
   it('keeps the client usable through the same adapter, and rejects a query in flight', async () => {
     const { client, mockFetch } = getClient();
     mockFetch.get('/post', { post }, { delay: 10 });

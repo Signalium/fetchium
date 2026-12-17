@@ -230,6 +230,7 @@ export class QueryInstance<T extends Query> {
         // but skip GC, so resuming reuses the cached result instead of refetching.
         const deactivate = ({ isPausing = false }: DeactivateOptions = {}) => {
           this._isActive = false;
+          this.queryClient.activeQueries.delete(this);
           this.pausedWithReaders = isPausing;
           this.reconnectsAtDeactivate = this.queryClient.networkManager.reconnects;
 
@@ -293,6 +294,7 @@ export class QueryInstance<T extends Query> {
           }
 
           this._isActive = true;
+          this.queryClient.activeQueries.add(this);
           this.pausedWithReaders = false;
           this.keptFetchSignal = undefined;
 
