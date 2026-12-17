@@ -77,7 +77,7 @@ Network errors are the most common reason for a query to be in a retrying state.
 
 ### HTTP errors
 
-The server responds, but with a non-success status code (4xx, 5xx). By default, `RESTQuery` treats any response where `response.ok` is `false` as an error. The query rejects with an error that includes the status code and response body.
+The server responds, but with a non-success status code (4xx, 5xx). `RESTQuery` and `RESTMutation` treat any response where `response.ok` is `false` as an error, even when your `fetch` returns error responses instead of throwing. They reject with a `RESTResponseError` (from `fetchium/rest`) that carries `status` and the unread `response`, so you can read the body yourself. The query keeps its previous `value`, and `this.response` still holds the error response.
 
 HTTP errors are particularly useful for distinguishing between client mistakes (400, 404, 422) and server failures (500, 502, 503). You can inspect the error in your component or intercept specific status codes globally via the fetch wrapper (see [Global Error Handling](#global-error-handling-via-the-fetch-wrapper) below).
 
@@ -147,7 +147,7 @@ class GetUser extends RESTQuery {
 
 The default retry delay uses exponential backoff --- each successive attempt waits longer than the last (roughly 1s, 2s, 4s, ...). This avoids hammering a struggling server with rapid retries.
 
-Every failed attempt is retried, whatever its status, including `4xx` responses. When you know an error is permanent, opt out with `shouldRetry`, either per query in `retry` or for every query on the `QueryClient`. It receives the error, the attempt index and the attempt's HTTP status when known: the response the adapter received (a REST error response whose body doesn't match `result`), or `status`, `statusCode` or `response.status` on the thrown error. A query's `shouldRetry` overrides the client's.
+Every failed attempt is retried, whatever its status, including `4xx` responses. When you know an error is permanent, opt out with `shouldRetry`, either per query in `retry` or for every query on the `QueryClient`. It receives the error, the attempt index and the attempt's HTTP status when known: `status`, `statusCode` or `response.status` on the thrown error (a `RESTResponseError` carries `status`), or else the error response the adapter received. A query's `shouldRetry` overrides the client's.
 
 ```ts
 class GetUser extends RESTQuery {
