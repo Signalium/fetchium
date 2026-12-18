@@ -22,6 +22,11 @@ interface TopicState {
   error?: unknown;
 }
 
+function topicOf(ctx: Query): string | undefined {
+  const topicCtx = ctx as TopicCtx;
+  return topicCtx.getTopic ? topicCtx.getTopic() : topicCtx.topic;
+}
+
 /** `promise`, or a rejection once `signal` aborts. A topic fetch would otherwise hang after deactivation. */
 function untilAborted(promise: Promise<unknown>, signal: AbortSignal): Promise<unknown> {
   // React Native's AbortController sets no `reason`, so getAbortReason() falls back.
@@ -113,8 +118,7 @@ export abstract class TopicQueryAdapter extends QueryAdapter {
   }
 
   override async send(ctx: Query, signal: AbortSignal): Promise<unknown> {
-    const topicCtx = ctx as TopicCtx;
-    const topic = topicCtx.getTopic ? topicCtx.getTopic() : topicCtx.topic;
+    const topic = topicOf(ctx);
 
     if (topic === undefined) {
       throw new Error('TopicQuery requires a topic. Define `topic` as a field or override `getTopic()`.');
@@ -145,6 +149,13 @@ export abstract class TopicQueryAdapter extends QueryAdapter {
     this._topics.set(topic, { status: 'pending', promise, resolve, reject });
 
     return untilAborted(promise, signal);
+  }
+
+  /** @internal A fulfilled topic's data, which its query applies on activation instead of awaiting `send()`. */
+  _fulfilledData(ctx: Query): { data: unknown } | undefined {
+    const topic = topicOf(ctx);
+    const state = topic === undefined ? undefined : this._topics.get(topic);
+    return state?.status === 'fulfilled' ? { data: state.data } : undefined;
   }
 
   /**

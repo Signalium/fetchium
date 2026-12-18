@@ -12,8 +12,11 @@ import { createMockFetch, sleep } from '../../__tests__/utils.js';
 import { watcher, withContexts } from 'signalium';
 import { RESTQueryAdapter } from '../../rest/RESTQueryAdapter.js';
 import { useQuery } from '../use-query.js';
+import { TopicQuery } from '../../topic/TopicQuery.js';
+import { TopicQueryAdapter } from '../../topic/TopicQueryAdapter.js';
+import type { Query } from '../../query.js';
 
-// A sync store's cached data shows on the first render, with no loading frame.
+// A sync store's cached data and a pre-fulfilled topic show on the first render, with no loading frame.
 
 class GetFreshItem extends RESTQuery {
   path = '/item';
@@ -112,5 +115,55 @@ describe('first render with a synchronous store', () => {
     expect(renders[0]).toBe('cached');
     expect(renders).not.toContain(undefined);
     expect(mockFetch.calls).toHaveLength(1);
+  });
+});
+
+class PrefulfilledAdapter extends TopicQueryAdapter {
+  sends = 0;
+  preload(topic: string, data: unknown): void {
+    this.fulfillTopic(topic, data);
+  }
+  override send(ctx: Query, signal: AbortSignal): Promise<unknown> {
+    this.sends++;
+    return super.send(ctx, signal);
+  }
+  subscribe(): void {}
+  unsubscribe(topic: string): void {
+    this.clearTopic(topic);
+  }
+}
+
+class GetTopicItem extends TopicQuery {
+  static override adapter = PrefulfilledAdapter;
+  topic = 'item';
+  result = { name: t.string };
+}
+
+describe('first render of a pre-fulfilled topic', () => {
+  it('useQuery renders the topic value on the first render, without a send', async () => {
+    const adapter = new PrefulfilledAdapter();
+    const client = new QueryClient({ store: new SyncQueryStore(new MemoryPersistentStore()), adapters: [adapter] });
+    clients.push(client);
+    adapter.preload('item', { name: 'pushed' });
+
+    const renders: Array<string | undefined> = [];
+    function Item(): React.ReactNode {
+      const item = useQuery(GetTopicItem);
+      const label = item.isReady ? item.value.name : undefined;
+      renders.push(label);
+      return <div>{label ?? 'Loading...'}</div>;
+    }
+
+    const { getByText } = render(
+      <ContextProvider contexts={[[QueryClientContext, client]]}>
+        <Item />
+      </ContextProvider>,
+    );
+
+    await expect.element(getByText('pushed')).toBeInTheDocument();
+    await sleep(50);
+
+    expect(renders).toEqual(['pushed']);
+    expect(adapter.sends).toBe(0);
   });
 });
