@@ -141,6 +141,32 @@ describe('t.openEnum', () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
+    it('stays open when the open enum is inside a nested union', () => {
+      const A = t.object({ __typename: t.typename('A'), a: t.string });
+      const B = t.object({ __typename: t.typename('B'), b: t.number });
+      const nestedOnce = t.union(t.union(Frequency, A), B);
+      const nestedTwice = t.union(t.union(Frequency, A, B), t.object({ __typename: t.typename('C'), c: t.number }));
+
+      for (const def of [nestedOnce, nestedTwice]) {
+        expect(parseValue({ __typename: 'B', b: 1 }, def, 'test')).toEqual({ __typename: 'B', b: 1 });
+        const known = parseWithWarn('low', def);
+        expect(known.result).toBe('low');
+        expect(known.warn).not.toHaveBeenCalled();
+        const unknown = parseWithWarn('standard', def);
+        expect(unknown.result).toBe('standard');
+        expect(unknown.warn).toHaveBeenCalledTimes(1);
+        expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
+
+        expect(parseValue('standard', t.optional(def), 'test')).toBe('standard');
+        expect(parseValue(null, t.nullable(def), 'test')).toBe(null);
+        expect(parseValue('standard', t.nullable(def), 'test')).toBe('standard');
+
+        const warn = vi.fn();
+        expect(parseValue(['standard', 'low'], t.array(def), 'test', warn)).toEqual(['standard', 'low']);
+        expect(warn).toHaveBeenCalledTimes(1);
+      }
+    });
+
     it('a union with several object members is open', () => {
       const def = t.union(
         Frequency,

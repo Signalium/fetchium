@@ -691,6 +691,22 @@ function addDefToUnion(
   return unionTypenameField;
 }
 
+function addUnionValues(
+  values: Set<string | boolean | number> | undefined,
+  added: Set<string | boolean | number>,
+): Set<string | boolean | number> {
+  if (values === undefined) {
+    return added instanceof OpenEnumSet ? new OpenEnumSet(added) : new Set(added);
+  }
+  if (added instanceof OpenEnumSet && !(values instanceof OpenEnumSet)) {
+    values = new OpenEnumSet(values);
+  }
+  for (const val of added) {
+    values.add(val);
+  }
+  return values;
+}
+
 function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<ExtractType<T[number]>> {
   type R = TypeDef<ExtractType<T[number]>>;
   const internalTypes = types as unknown as readonly InternalTypeDef[];
@@ -710,22 +726,18 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
     }
 
     if (type instanceof Set) {
-      if (values === undefined) {
-        values = type instanceof OpenEnumSet ? new OpenEnumSet(type) : new Set(type);
-      } else {
-        if (type instanceof OpenEnumSet && !(values instanceof OpenEnumSet)) {
-          values = new OpenEnumSet(values);
-        }
-        for (const val of type) {
-          values.add(val);
-        }
-      }
-
+      values = addUnionValues(values, type);
       continue;
     }
 
     defCount++;
     defMask |= type.mask;
+
+    // A nested union's own open enum values would otherwise be lost.
+    const nestedValues = (type as ValidatorDef<any>).values;
+    if (nestedValues instanceof OpenEnumSet) {
+      values = addUnionValues(values, nestedValues);
+    }
 
     if (defCount === 1) {
       firstDef = type;
