@@ -1,5 +1,13 @@
 import { getContext, ReactiveTask } from 'signalium';
-import { Closed, ExtractType, InternalTypeDef, MutationEffects, TypeDef, RetryConfig, TypeDefShape } from './types.js';
+import {
+  ClosedEnums,
+  ExtractType,
+  InternalTypeDef,
+  MutationEffects,
+  TypeDef,
+  RetryConfig,
+  TypeDefShape,
+} from './types.js';
 import { QueryClientContext, type QueryContext } from './QueryClient.js';
 import { ValidatorDef, t } from './typeDefs.js';
 import {
@@ -165,7 +173,7 @@ function readsResult(value: unknown): boolean {
 
 export function getMutation<T extends Mutation>(
   MutationClass: new () => T,
-): ReactiveTask<Readonly<ExtractType<T['result']>>, [Closed<ExtractType<T['params']>>]> {
+): ReactiveTask<Readonly<ExtractType<T['result']>>, [ClosedEnums<ExtractType<T['params']>>]> {
   const getMutationDef = buildMutationDefinition(MutationClass);
 
   const queryClient = getContext(QueryClientContext);

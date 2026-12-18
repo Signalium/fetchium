@@ -25,11 +25,11 @@ describe('t.openEnum', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('passes unknown string values through with a warning', () => {
+    it('returns an unknown string unchanged and warns', () => {
       const { result, warn } = parseWithWarn('standard', Frequency);
       expect(result).toBe('standard');
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith('Unknown value for open enum, passing it through', {
+      expect(warn).toHaveBeenCalledWith('Unknown open enum value, returning it unchanged', {
         value: 'standard',
         path: 'test',
         expected: '"low" | "high" | string',
@@ -42,14 +42,14 @@ describe('t.openEnum', () => {
       expect(() => parseValue(undefined, Frequency, 'test')).toThrow(TypeError);
     });
 
-    it('optional: passes unknown values through and defaults a wrong type to undefined', () => {
+    it('an optional open enum keeps unknown values and returns undefined for a wrong type', () => {
       const def = t.optional(Frequency);
       expect(parseWithWarn(undefined, def)).toEqual({ result: undefined, warn: expect.any(Function) });
 
       const unknown = parseWithWarn('standard', def);
       expect(unknown.result).toBe('standard');
       expect(unknown.warn).toHaveBeenCalledTimes(1);
-      expect(unknown.warn.mock.calls[0][0]).toBe('Unknown value for open enum, passing it through');
+      expect(unknown.warn.mock.calls[0][0]).toBe('Unknown open enum value, returning it unchanged');
 
       const wrongType = parseWithWarn(42, def);
       expect(wrongType.result).toBeUndefined();
@@ -57,7 +57,7 @@ describe('t.openEnum', () => {
       expect(wrongType.warn.mock.calls[0][0]).toBe('Invalid value for optional type, defaulting to undefined');
     });
 
-    it('nullable: accepts null and unknown values, throws on a wrong type', () => {
+    it('a nullable open enum accepts null and unknown values and throws on a wrong type', () => {
       const def = t.nullable(Frequency);
       expect(parseValue(null, def, 'test')).toBeNull();
       expect(parseValue('high', def, 'test')).toBe('high');
@@ -69,7 +69,7 @@ describe('t.openEnum', () => {
       expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
     });
 
-    it('nullish: stays open', () => {
+    it('a nullish open enum stays open', () => {
       const { result, warn } = parseWithWarn('standard', t.nullish(Frequency));
       expect(result).toBe('standard');
       expect(warn).toHaveBeenCalledTimes(1);
@@ -86,7 +86,7 @@ describe('t.openEnum', () => {
       expect(warn.mock.calls.map(call => (call[1] as { path: string }).path)).toEqual(['test[1]', 'test[3]']);
     });
 
-    it('filters a wrong-typed array item like a closed enum', () => {
+    it('removes an array item of the wrong type, as t.enum does', () => {
       const { result, warn } = parseWithWarn(['low', 42], t.array(Frequency));
       expect(result).toEqual(['low']);
       expect(warn.mock.calls[0][0]).toBe('Failed to parse array item, filtering out');
@@ -188,8 +188,8 @@ describe('t.openEnum', () => {
     });
   });
 
-  describe('typeToString and hashing', () => {
-    it('renders open enums with a trailing string', () => {
+  describe('error text and hashing', () => {
+    it('error text lists the known values and string', () => {
       expect(typeToString(Frequency as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high" | string');
       expect(typeToString(t.optional(Frequency) as unknown as InternalObjectFieldTypeDef)).toBe(
         '"low" | "high" | string | undefined',
@@ -197,7 +197,7 @@ describe('t.openEnum', () => {
       expect(typeToString(t.enum('low', 'high') as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high"');
     });
 
-    it('does not hash equal to a closed enum with the same values', () => {
+    it('hashes differently from a closed enum with the same values', () => {
       expect(hashValue(Frequency)).not.toBe(hashValue(t.enum('low', 'high')));
       expect(hashValue(Frequency)).toBe(hashValue(t.openEnum('low', 'high')));
     });
@@ -233,12 +233,12 @@ describe('t.openEnum', () => {
       }
 
       const unknownValues = warn.mock.calls
-        .filter(call => call[0] === 'Unknown value for open enum, passing it through')
+        .filter(call => call[0] === 'Unknown open enum value, returning it unchanged')
         .map(call => (call[1] as { value: unknown }).value);
       expect(unknownValues).toEqual(['standard', 'sms', 'pager']);
     });
 
-    it('cache trust: an unknown value satisfies an open enum but not a closed one', () => {
+    it('cached data with an unknown value fits an open enum but not a closed one', () => {
       class OpenAlert extends Entity {
         __typename = t.typename('TrustAlert');
         id = t.id;
@@ -275,7 +275,7 @@ describe('t.openEnum', () => {
       }
     });
 
-    it('dev: open and closed enums on the same field are incompatible across a shared typename', () => {
+    it('throws in dev when entities that share a typename declare a field as both open and closed', () => {
       class OpenA extends Entity {
         __typename = t.typename('MixA');
         id = t.id;
@@ -316,7 +316,7 @@ describe('t.openEnum', () => {
       expect(() => ValidatorDef.merge([getEntityDef(OptionalOpenB), getEntityDef(OtherOptionalOpenB)])).not.toThrow();
     });
 
-    it('an open enum is not a variant tag', () => {
+    it('an open enum cannot be a variant tag', () => {
       class Card extends Entity {
         __typename = t.typename('VariantCard');
         id = t.id;

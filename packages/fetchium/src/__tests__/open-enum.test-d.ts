@@ -1,5 +1,5 @@
-// Compile-time type tests for `t.openEnum` and `Closed<T>`. Validated by
-// `tsc --noEmit` (via `check-types`); not executed at runtime.
+// Type tests for `t.openEnum` and `ClosedEnums<T>`. `npm run check-types` checks
+// them; vitest does not run them.
 
 import { expectTypeOf } from 'vitest';
 import { t } from '../typeDefs.js';
@@ -10,7 +10,7 @@ import { RESTQuery } from '../rest/index.js';
 import { RESTMutation } from '../rest/index.js';
 import { QueryClient } from '../QueryClient.js';
 import { useQuery, useQueries, useSuspenseQuery } from '../react/index.js';
-import type { Closed, ExtractType, Open } from '../types.js';
+import type { ClosedEnums, ExtractType, UnknownEnumValue } from '../types.js';
 
 const Frequency = t.openEnum('low', 'high');
 type Frequency = ExtractType<typeof Frequency>;
@@ -19,12 +19,12 @@ type Frequency = ExtractType<typeof Frequency>;
 // Result types: known values suggested, unknown values accepted
 // ============================================================
 
-expectTypeOf<Frequency>().toEqualTypeOf<'low' | 'high' | Open>();
-expectTypeOf<Exclude<Frequency, Open>>().toEqualTypeOf<'low' | 'high'>();
+expectTypeOf<Frequency>().toEqualTypeOf<'low' | 'high' | UnknownEnumValue>();
+expectTypeOf<Exclude<Frequency, UnknownEnumValue>>().toEqualTypeOf<'low' | 'high'>();
 expectTypeOf<'low'>().toExtend<Frequency>();
-expectTypeOf<Open>().toExtend<Frequency>();
+expectTypeOf<UnknownEnumValue>().toExtend<Frequency>();
 expectTypeOf<Frequency>().toExtend<string>();
-// A plain string is not a known value, so it needs a check or cast to narrow.
+// A plain `string` must be checked or cast before it can be used as this type.
 expectTypeOf<string>().not.toExtend<Frequency>();
 
 class Alert extends Entity {
@@ -42,19 +42,19 @@ class GetAlert extends RESTQuery {
 function resultChecks(): void {
   const result = fetchQuery(GetAlert).value;
   if (result === undefined) return;
-  expectTypeOf(result.alert.frequency).toEqualTypeOf<'low' | 'high' | Open>();
-  expectTypeOf(result.alert.optionalFrequency).toEqualTypeOf<'low' | 'high' | Open | undefined>();
+  expectTypeOf(result.alert.frequency).toEqualTypeOf<'low' | 'high' | UnknownEnumValue>();
+  expectTypeOf(result.alert.optionalFrequency).toEqualTypeOf<'low' | 'high' | UnknownEnumValue | undefined>();
 }
 void resultChecks;
 
 const OptionalFrequency = t.optional(Frequency);
-expectTypeOf<ExtractType<typeof OptionalFrequency>>().toEqualTypeOf<'low' | 'high' | Open | undefined>();
+expectTypeOf<ExtractType<typeof OptionalFrequency>>().toEqualTypeOf<'low' | 'high' | UnknownEnumValue | undefined>();
 
-const Mixed = t.union(t.enum('a'), t.openEnum('b'));
-expectTypeOf<ExtractType<typeof Mixed>>().toEqualTypeOf<'a' | 'b' | Open>();
+const MixedEnum = t.union(t.enum('a'), t.openEnum('b'));
+expectTypeOf<ExtractType<typeof MixedEnum>>().toEqualTypeOf<'a' | 'b' | UnknownEnumValue>();
 
 const FrequencyList = t.array(Frequency);
-expectTypeOf<ExtractType<typeof FrequencyList>>().toEqualTypeOf<('low' | 'high' | Open)[]>();
+expectTypeOf<ExtractType<typeof FrequencyList>>().toEqualTypeOf<('low' | 'high' | UnknownEnumValue)[]>();
 
 function describeFrequency(value: Frequency): string {
   switch (value) {
@@ -98,96 +98,98 @@ class UpdateAlertItems extends RESTMutation {
 
 expectTypeOf<ExtractQueryParams<GetAlerts>['frequency']>().toEqualTypeOf<'low' | 'high'>();
 
-declare const unknownValue: Open;
+declare const unknownValue: UnknownEnumValue;
 
 function paramChecks(client: QueryClient): void {
   fetchQuery(GetAlerts, { frequency: 'low' });
   fetchQuery(GetAlerts, { frequency: 'high', items: [{ f: 'low' }], filter: { f: 'high' } });
-  // @ts-expect-error unknown value in query params
+  // @ts-expect-error 'daily' in query params
   fetchQuery(GetAlerts, { frequency: 'daily' });
-  // @ts-expect-error unknown value nested in an array
+  // @ts-expect-error 'daily' nested in an array
   fetchQuery(GetAlerts, { frequency: 'low', items: [{ f: 'daily' }] });
-  // @ts-expect-error unknown value nested in an object
+  // @ts-expect-error 'daily' nested in an object
   fetchQuery(GetAlerts, { frequency: 'low', filter: { f: 'daily' } });
-  // A value read from a result is not sendable without narrowing.
-  // @ts-expect-error Open value in query params
+  // A value from a result must be narrowed before it can be sent.
+  // @ts-expect-error UnknownEnumValue in query params
   fetchQuery(GetAlerts, { frequency: unknownValue });
-  // @ts-expect-error Open value nested in an array
+  // @ts-expect-error UnknownEnumValue nested in an array
   fetchQuery(GetAlerts, { frequency: 'low', items: [{ f: unknownValue }] });
-  // @ts-expect-error Open value nested in an object
+  // @ts-expect-error UnknownEnumValue nested in an object
   fetchQuery(GetAlerts, { frequency: 'low', filter: { f: unknownValue } });
 
   client.peek(GetAlerts, { frequency: 'low' });
-  // @ts-expect-error unknown value in peek params
+  // @ts-expect-error 'daily' in peek params
   client.peek(GetAlerts, { frequency: 'daily' });
-  // @ts-expect-error Open value in peek params
+  // @ts-expect-error UnknownEnumValue in peek params
   client.peek(GetAlerts, { frequency: unknownValue });
   client.prefetch(GetAlerts, { frequency: 'low' });
-  // @ts-expect-error unknown value in prefetch params
+  // @ts-expect-error 'daily' in prefetch params
   client.prefetch(GetAlerts, { frequency: 'daily' });
-  // @ts-expect-error Open value in prefetch params
+  // @ts-expect-error UnknownEnumValue in prefetch params
   client.prefetch(GetAlerts, { frequency: unknownValue });
 
   const updateAlert = getMutation(UpdateAlert);
   updateAlert.run({ frequency: 'low' });
-  // @ts-expect-error unknown value in mutation params
+  // @ts-expect-error 'daily' in mutation params
   updateAlert.run({ frequency: 'daily' });
-  // @ts-expect-error Open value in mutation params
+  // @ts-expect-error UnknownEnumValue in mutation params
   updateAlert.run({ frequency: unknownValue });
   const updateAlertItems = getMutation(UpdateAlertItems);
   updateAlertItems.run({ items: [{ f: 'low' }] });
-  // @ts-expect-error unknown value nested in mutation params
+  // @ts-expect-error 'daily' nested in mutation params
   updateAlertItems.run({ items: [{ f: 'daily' }] });
-  // @ts-expect-error Open value nested in mutation params
+  // @ts-expect-error UnknownEnumValue nested in mutation params
   updateAlertItems.run({ items: [{ f: unknownValue }] });
 }
 void paramChecks;
 
 function useHookParamChecks(): void {
   useQuery(GetAlerts, { frequency: 'low' });
-  // @ts-expect-error unknown value in useQuery params
+  // @ts-expect-error 'daily' in useQuery params
   useQuery(GetAlerts, { frequency: 'daily' });
-  // @ts-expect-error unknown value nested in useQuery params
+  // @ts-expect-error 'daily' nested in useQuery params
   useQuery(GetAlerts, { frequency: 'low', items: [{ f: 'daily' }] });
-  // @ts-expect-error Open value in useQuery params
+  // @ts-expect-error UnknownEnumValue in useQuery params
   useQuery(GetAlerts, { frequency: unknownValue });
-  // @ts-expect-error Open value nested in useQuery params
+  // @ts-expect-error UnknownEnumValue nested in useQuery params
   useQuery(GetAlerts, { frequency: 'low', filter: { f: unknownValue } });
 
   useSuspenseQuery(GetAlerts, { frequency: 'low' });
-  // @ts-expect-error unknown value in useSuspenseQuery params
+  // @ts-expect-error 'daily' in useSuspenseQuery params
   useSuspenseQuery(GetAlerts, { frequency: 'daily' });
-  // @ts-expect-error Open value in useSuspenseQuery params
+  // @ts-expect-error UnknownEnumValue in useSuspenseQuery params
   useSuspenseQuery(GetAlerts, { frequency: unknownValue });
 
   useQueries([{ query: GetAlerts, params: { frequency: 'low' } }]);
-  // @ts-expect-error unknown value in useQueries params
+  // @ts-expect-error 'daily' in useQueries params
   useQueries([{ query: GetAlerts, params: { frequency: 'daily' } }]);
-  // @ts-expect-error Open value in useQueries params
+  // @ts-expect-error UnknownEnumValue in useQueries params
   useQueries([{ query: GetAlerts, params: { frequency: unknownValue } }]);
 }
 void useHookParamChecks;
 
 // ============================================================
-// Closed<T>: removes Open deeply, otherwise returns T unchanged
+// ClosedEnums<T>: removes UnknownEnumValue at every depth, otherwise returns T unchanged
 // ============================================================
 
-expectTypeOf<Closed<'low' | 'high' | Open>>().toEqualTypeOf<'low' | 'high'>();
-expectTypeOf<Closed<{ a: { b: ('x' | Open)[] } }>>().toEqualTypeOf<{ a: { b: 'x'[] } }>();
-expectTypeOf<Closed<{ a?: 'x' | Open }>>().toEqualTypeOf<{ a?: 'x' }>();
-expectTypeOf<Closed<readonly ('x' | Open)[]>>().toEqualTypeOf<readonly 'x'[]>();
-expectTypeOf<Closed<['x' | Open, number]>>().toEqualTypeOf<['x', number]>();
-type DeepOpen = { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 'x' | Open } } } } } } } } } } } };
+expectTypeOf<ClosedEnums<'low' | 'high' | UnknownEnumValue>>().toEqualTypeOf<'low' | 'high'>();
+expectTypeOf<ClosedEnums<{ a: { b: ('x' | UnknownEnumValue)[] } }>>().toEqualTypeOf<{ a: { b: 'x'[] } }>();
+expectTypeOf<ClosedEnums<{ a?: 'x' | UnknownEnumValue }>>().toEqualTypeOf<{ a?: 'x' }>();
+expectTypeOf<ClosedEnums<readonly ('x' | UnknownEnumValue)[]>>().toEqualTypeOf<readonly 'x'[]>();
+expectTypeOf<ClosedEnums<['x' | UnknownEnumValue, number]>>().toEqualTypeOf<['x', number]>();
+type DeepOpen = {
+  a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 'x' | UnknownEnumValue } } } } } } } } } } };
+};
 type DeepClosed = { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 'x' } } } } } } } } } } } };
-expectTypeOf<Closed<DeepOpen>>().toEqualTypeOf<DeepClosed>();
+expectTypeOf<ClosedEnums<DeepOpen>>().toEqualTypeOf<DeepClosed>();
 interface OpenTreeNode {
-  value: 'x' | Open;
+  value: 'x' | UnknownEnumValue;
   children: OpenTreeNode[];
 }
-expectTypeOf<Closed<OpenTreeNode>['children'][number]['children'][number]['value']>().toEqualTypeOf<'x'>();
-// Anything carrying the brand is removed, not only the string form.
-type OtherOpen = number & Pick<Open, Exclude<keyof Open, keyof string>>;
-expectTypeOf<Closed<'x' | OtherOpen>>().toEqualTypeOf<'x'>();
+expectTypeOf<ClosedEnums<OpenTreeNode>['children'][number]['children'][number]['value']>().toEqualTypeOf<'x'>();
+// Any type with the brand is removed, not only a string.
+type BrandedNumber = number & { readonly __fetchiumUnknownEnum: true };
+expectTypeOf<ClosedEnums<'x' | BrandedNumber>>().toEqualTypeOf<'x'>();
 
 type Branded = string & { readonly __brand: 'UserId' };
 class Point {
@@ -220,24 +222,24 @@ type Unchanged = {
   tree: TreeNode;
 };
 
-expectTypeOf<Closed<Unchanged>>().toEqualTypeOf<Unchanged>();
-expectTypeOf<Closed<Unchanged['optional']>>().toEqualTypeOf<number | undefined>();
-expectTypeOf<Closed<readonly string[]>>().toEqualTypeOf<readonly string[]>();
-expectTypeOf<Closed<[string, number]>>().toEqualTypeOf<[string, number]>();
-expectTypeOf<Closed<Date>>().toEqualTypeOf<Date>();
-expectTypeOf<Closed<Point>>().toEqualTypeOf<Point>();
-expectTypeOf<Closed<(value: string) => void>>().toEqualTypeOf<(value: string) => void>();
-expectTypeOf<Closed<Branded>>().toEqualTypeOf<Branded>();
-expectTypeOf<Closed<'a' | 1 | null>>().toEqualTypeOf<'a' | 1 | null>();
+expectTypeOf<ClosedEnums<Unchanged>>().toEqualTypeOf<Unchanged>();
+expectTypeOf<ClosedEnums<Unchanged['optional']>>().toEqualTypeOf<number | undefined>();
+expectTypeOf<ClosedEnums<readonly string[]>>().toEqualTypeOf<readonly string[]>();
+expectTypeOf<ClosedEnums<[string, number]>>().toEqualTypeOf<[string, number]>();
+expectTypeOf<ClosedEnums<Date>>().toEqualTypeOf<Date>();
+expectTypeOf<ClosedEnums<Point>>().toEqualTypeOf<Point>();
+expectTypeOf<ClosedEnums<(value: string) => void>>().toEqualTypeOf<(value: string) => void>();
+expectTypeOf<ClosedEnums<Branded>>().toEqualTypeOf<Branded>();
+expectTypeOf<ClosedEnums<'a' | 1 | null>>().toEqualTypeOf<'a' | 1 | null>();
 class User extends Entity {
   __typename = t.typename('User');
   id = t.id;
   name = t.string;
   friends = t.array(t.entity(User));
 }
-expectTypeOf<Closed<User>>().toEqualTypeOf<User>();
-expectTypeOf<Closed<unknown>>().toEqualTypeOf<unknown>();
-expectTypeOf<Closed<never>>().toEqualTypeOf<never>();
+expectTypeOf<ClosedEnums<User>>().toEqualTypeOf<User>();
+expectTypeOf<ClosedEnums<unknown>>().toEqualTypeOf<unknown>();
+expectTypeOf<ClosedEnums<never>>().toEqualTypeOf<never>();
 
 // Params without open enums keep their exact type.
 class GetUser extends RESTQuery {
@@ -245,4 +247,4 @@ class GetUser extends RESTQuery {
   params = { id: t.string, tags: t.optional(t.array(t.enum('a', 'b'))), since: t.optional(t.format('date')) };
   result = { name: t.string };
 }
-expectTypeOf<Closed<ExtractType<GetUser['params']>>>().toEqualTypeOf<ExtractType<GetUser['params']>>();
+expectTypeOf<ClosedEnums<ExtractType<GetUser['params']>>>().toEqualTypeOf<ExtractType<GetUser['params']>>();

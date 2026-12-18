@@ -13,7 +13,7 @@ import {
   LiveValueOptions,
   Mask,
   ObjectDef,
-  Open,
+  UnknownEnumValue,
   RECORD_KEY,
   TypeDef,
   UnionDef,
@@ -419,10 +419,7 @@ registerCustomHash(CaseInsensitiveSet, set => {
 // Open Enum Set
 // -----------------------------------------------------------------------------
 
-/**
- * Enum values for `t.openEnum`. Parsing passes unknown strings through with a
- * warning instead of rejecting them.
- */
+/** Values of a `t.openEnum`. Parsing keeps unknown strings and warns. */
 export class OpenEnumSet extends Set<string | boolean | number> {}
 
 const OPEN_ENUM_SET_SEED = 0x4f50454e;
@@ -691,7 +688,7 @@ function addDefToUnion(
   return unionTypenameField;
 }
 
-function addUnionValues(
+function mergeUnionValues(
   values: Set<string | boolean | number> | undefined,
   added: Set<string | boolean | number>,
 ): Set<string | boolean | number> {
@@ -726,17 +723,17 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
     }
 
     if (type instanceof Set) {
-      values = addUnionValues(values, type);
+      values = mergeUnionValues(values, type);
       continue;
     }
 
     defCount++;
     defMask |= type.mask;
 
-    // A nested union's own open enum values would otherwise be lost.
+    // Keep the open enum values of a nested union.
     const nestedValues = (type as ValidatorDef<any>).values;
     if (nestedValues instanceof OpenEnumSet) {
-      values = addUnionValues(values, nestedValues);
+      values = mergeUnionValues(values, nestedValues);
     }
 
     if (defCount === 1) {
@@ -837,8 +834,8 @@ const defineEnum = (<T extends readonly (string | boolean | number)[]>(...values
   return new CaseInsensitiveSet(values as unknown as T[number][]) as unknown as TypeDef<T[number]>;
 };
 
-const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[number] | Open> => {
-  return new OpenEnumSet(values) as unknown as TypeDef<T[number] | Open>;
+const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[number] | UnknownEnumValue> => {
+  return new OpenEnumSet(values) as unknown as TypeDef<T[number] | UnknownEnumValue>;
 };
 
 // -----------------------------------------------------------------------------

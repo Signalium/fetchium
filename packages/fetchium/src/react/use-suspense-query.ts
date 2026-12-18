@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { ReadyReactivePromise } from 'signalium';
 import { useContext } from 'signalium/react';
-import { Closed, ExtractType, QueryResult } from '../types.js';
+import { ClosedEnums, ExtractType, QueryResult } from '../types.js';
 import { Query, QueryDefinition } from '../query.js';
 import { QueryClientContext, type QueryParams } from '../QueryClient.js';
 import { HasRequiredKeys, Optionalize, Signalize } from '../type-utils.js';
@@ -15,9 +15,9 @@ import { useQuery } from './use-query.js';
  */
 export function useSuspenseQuery<T extends Query>(
   QueryClass: new () => T,
-  ...args: HasRequiredKeys<Closed<ExtractType<T['params']>>> extends true
-    ? [params: Optionalize<Signalize<Closed<ExtractType<T['params']>>>>]
-    : [params?: Optionalize<Signalize<Closed<ExtractType<T['params']>>>> | undefined]
+  ...args: HasRequiredKeys<ClosedEnums<ExtractType<T['params']>>> extends true
+    ? [params: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>>]
+    : [params?: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>> | undefined]
 ): ReadyReactivePromise<QueryResult<T>> {
   const client = useContext(QueryClientContext);
 

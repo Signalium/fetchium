@@ -625,12 +625,12 @@ The `t` object provides a declarative type definition DSL for describing query p
 
 ### Constants and enums
 
-| Method                   | Signature                                        | Description                                                                                                   |
-| ------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `t.const`                | `(value: T) => TypeDef<T>`                       | Constant literal value.                                                                                       |
-| `t.enum`                 | `(...values: T[]) => TypeDef<T[number]>`         | Enum of allowed values (strings, numbers, or booleans).                                                       |
-| `t.enum.caseInsensitive` | `(...values: T[]) => TypeDef<T[number]>`         | Case-insensitive enum. String values match case-insensitively but return canonical casing.                    |
-| `t.openEnum`             | `(...values: T[]) => TypeDef<T[number] \| Open>` | String enum that passes unknown strings through with a `log.warn` warning. Wrong types behave as in `t.enum`. |
+| Method                   | Signature                                                    | Description                                                                                             |
+| ------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `t.const`                | `(value: T) => TypeDef<T>`                                   | Constant literal value.                                                                                 |
+| `t.enum`                 | `(...values: T[]) => TypeDef<T[number]>`                     | Enum of allowed values (strings, numbers, or booleans).                                                 |
+| `t.enum.caseInsensitive` | `(...values: T[]) => TypeDef<T[number]>`                     | Case-insensitive enum. String values match case-insensitively but return canonical casing.              |
+| `t.openEnum`             | `(...values: T[]) => TypeDef<T[number] \| UnknownEnumValue>` | String enum that keeps unknown strings and warns through `log.warn`. A wrong type fails as in `t.enum`. |
 
 ### Formats
 
@@ -740,18 +740,18 @@ The `t` object provides a declarative type definition DSL for describing query p
 
 ### Utility types
 
-| Type                    | Definition                           | Description                                                                                                           |
-| ----------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `TypeDef<T>`            | Branded phantom type                 | Represents a type definition in the public API.                                                                       |
-| `TypeDefShape`          | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                                         |
-| `ExtractType<T>`        | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                                                     |
-| `ExtractQueryParams<T>` | Conditional type                     | Extracts the params type from a `Query` subclass.                                                                     |
-| `Open`                  | Branded `string`                     | A `t.openEnum` value outside the known values.                                                                        |
-| `Closed<T>`             | Recursive mapped type                | Removes `Open` from `T` deeply. Applied to query and mutation params. Returns `T` unchanged when it has no open enum. |
-| `Draft<T>`              | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                                         |
-| `ParseResult<T>`        | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                                                       |
-| `ParseSuccess<T>`       | `{ success: true; value: T }`        | Successful parse.                                                                                                     |
-| `ParseError`            | `{ success: false; error: Error }`   | Failed parse.                                                                                                         |
+| Type                    | Definition                           | Description                                                                                                                               |
+| ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `TypeDef<T>`            | Branded phantom type                 | Represents a type definition in the public API.                                                                                           |
+| `TypeDefShape`          | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                                                             |
+| `ExtractType<T>`        | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                                                                         |
+| `ExtractQueryParams<T>` | Conditional type                     | Extracts the params type from a `Query` subclass.                                                                                         |
+| `UnknownEnumValue`      | Branded `string`                     | A `t.openEnum` value that is not in its list.                                                                                             |
+| `ClosedEnums<T>`        | Recursive mapped type                | Removes `UnknownEnumValue` from `T` at every depth. Applied to query and mutation params. Returns `T` unchanged when it has no open enum. |
+| `Draft<T>`              | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                                                             |
+| `ParseResult<T>`        | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                                                                           |
+| `ParseSuccess<T>`       | `{ success: true; value: T }`        | Successful parse.                                                                                                                         |
+| `ParseError`            | `{ success: false; error: Error }`   | Failed parse.                                                                                                                             |
 
 ### Store types
 

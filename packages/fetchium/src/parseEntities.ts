@@ -384,7 +384,7 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
 }
 
 function warnUnknownEnumValue(ctx: ParseContext, def: InternalObjectFieldTypeDef, value: string, path: string): void {
-  ctx.warn('Unknown value for open enum, passing it through', {
+  ctx.warn('Unknown open enum value, returning it unchanged', {
     value,
     path,
     expected: typeToString(def),

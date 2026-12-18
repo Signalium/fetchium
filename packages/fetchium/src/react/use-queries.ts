@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { useReactiveShallow } from 'signalium/react';
 import { hashValue, snapshot } from 'signalium/utils';
-import { Closed, ExtractType, QueryPromise } from '../types.js';
+import { ClosedEnums, ExtractType, QueryPromise } from '../types.js';
 import { fetchQuery, getQueryDefinition, peekQuery, Query } from '../query.js';
 import { HasRequiredKeys, Optionalize, Signalize } from '../type-utils.js';
 
-type QueryParamsOf<T extends Query> = Optionalize<Signalize<Closed<ExtractType<T['params']>>>>;
+type QueryParamsOf<T extends Query> = Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>>;
 
 /**
  * Dev-only counter exported for tests to assert thunk identity stability
@@ -20,7 +20,7 @@ export function __debug_resetQueriesThunkAllocations(): void {
 export type QueriesEntry<T extends Query> = {
   query: new () => T;
   enabled?: boolean;
-} & (HasRequiredKeys<Closed<ExtractType<T['params']>>> extends true
+} & (HasRequiredKeys<ClosedEnums<ExtractType<T['params']>>> extends true
   ? { params: QueryParamsOf<T> }
   : { params?: QueryParamsOf<T> | undefined });
 

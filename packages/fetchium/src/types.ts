@@ -140,55 +140,58 @@ export interface CaseInsensitiveEnumSet<T extends string | boolean | number> ext
  */
 export type TypeDef<T = unknown> = T & { readonly __fetchiumTypeDef: T };
 
-declare const openBrand: unique symbol;
+// ================================
+// Open Enums
+// ================================
 
-type OpenBranded = { readonly [openBrand]: true };
+// A string brand, as in `TypeDef`, so declaration emit in downstream packages does not fail.
+type UnknownEnumBrand = { readonly __fetchiumUnknownEnum: true };
 
 /**
- * A value outside the known set of a `t.openEnum`, such as one added by the
- * server after this client was built.
+ * A `t.openEnum` value that is not in its list, such as a value the server
+ * added later.
  */
-export type Open = string & OpenBranded;
+export type UnknownEnumValue = string & UnknownEnumBrand;
 
 type Primitive = string | number | boolean | bigint | symbol | null | undefined;
 type AnyFunction = (...args: never[]) => unknown;
 
-// Types already on the walk's path, so recursive types (entities) terminate.
-type IsSeen<T, Seen> = Seen extends [infer S, ...infer Rest]
+// Stops at a type it already visited, so recursive types (entities) do not loop.
+type IsVisited<T, Visited> = Visited extends [infer S, ...infer Rest]
   ? [T] extends [S]
     ? [S] extends [T]
       ? true
-      : IsSeen<T, Rest>
-    : IsSeen<T, Rest>
+      : IsVisited<T, Rest>
+    : IsVisited<T, Rest>
   : false;
 
-type HasOpenMember<T, Seen extends unknown[]> = T extends OpenBranded
+type HasUnknownEnumIn<T, Visited extends unknown[]> = T extends UnknownEnumBrand
   ? true
   : T extends Primitive | AnyFunction
     ? false
-    : IsSeen<T, Seen> extends true
+    : IsVisited<T, Visited> extends true
       ? false
       : T extends readonly unknown[]
-        ? HasOpenMember<T[number], [T, ...Seen]>
+        ? HasUnknownEnumIn<T[number], [T, ...Visited]>
         : T extends object
-          ? HasOpenMember<T[keyof T], [T, ...Seen]>
+          ? HasUnknownEnumIn<T[keyof T], [T, ...Visited]>
           : false;
 
-type HasOpen<T> = true extends HasOpenMember<T, []> ? true : false;
+type HasUnknownEnum<T> = true extends HasUnknownEnumIn<T, []> ? true : false;
 
-type CloseDeep<T> = T extends OpenBranded
+type CloseMembers<T> = T extends UnknownEnumBrand
   ? never
   : T extends Primitive | AnyFunction
     ? T
     : T extends object
-      ? { [K in keyof T]: Closed<T[K]> }
+      ? { [K in keyof T]: ClosedEnums<T[K]> }
       : T;
 
 /**
- * Removes `Open` from `T`, deeply. Request params use it so that only known
- * enum values can be sent. Returns `T` unchanged when it has no open enum.
+ * Removes `UnknownEnumValue` from `T` at every depth, so params accept only
+ * known enum values. Returns `T` unchanged when it has no open enum.
  */
-export type Closed<T> = IsAny<T> extends true ? T : HasOpen<T> extends true ? CloseDeep<T> : T;
+export type ClosedEnums<T> = IsAny<T> extends true ? T : HasUnknownEnum<T> extends true ? CloseMembers<T> : T;
 
 // ================================
 // Internal Type Definitions
@@ -305,7 +308,7 @@ export interface APITypes {
     <T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
     caseInsensitive<T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
   };
-  openEnum: <T extends readonly string[]>(...values: T) => TypeDef<T[number] | Open>;
+  openEnum: <T extends readonly string[]>(...values: T) => TypeDef<T[number] | UnknownEnumValue>;
 
   id: TypeDef<string | number>;
   string: TypeDef<string>;
@@ -359,7 +362,7 @@ export type ExtractType<T> =
       ? ExtractType<U>
       : T extends (...args: infer V) => infer Q
         ? (...args: V) => ExtractType<Q>
-        : T extends OpenBranded
+        : T extends UnknownEnumBrand
           ? T
           : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
             T extends Date
