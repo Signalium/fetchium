@@ -140,6 +140,56 @@ export interface CaseInsensitiveEnumSet<T extends string | boolean | number> ext
  */
 export type TypeDef<T = unknown> = T & { readonly __fetchiumTypeDef: T };
 
+declare const openBrand: unique symbol;
+
+type OpenBranded = { readonly [openBrand]: true };
+
+/**
+ * A value outside the known set of a `t.openEnum`, such as one added by the
+ * server after this client was built.
+ */
+export type Open = string & OpenBranded;
+
+type Primitive = string | number | boolean | bigint | symbol | null | undefined;
+type AnyFunction = (...args: never[]) => unknown;
+
+// Types already on the walk's path, so recursive types (entities) terminate.
+type IsSeen<T, Seen> = Seen extends [infer S, ...infer Rest]
+  ? [T] extends [S]
+    ? [S] extends [T]
+      ? true
+      : IsSeen<T, Rest>
+    : IsSeen<T, Rest>
+  : false;
+
+type HasOpenMember<T, Seen extends unknown[]> = T extends OpenBranded
+  ? true
+  : T extends Primitive | AnyFunction
+    ? false
+    : IsSeen<T, Seen> extends true
+      ? false
+      : T extends readonly unknown[]
+        ? HasOpenMember<T[number], [T, ...Seen]>
+        : T extends object
+          ? HasOpenMember<T[keyof T], [T, ...Seen]>
+          : false;
+
+type HasOpen<T> = true extends HasOpenMember<T, []> ? true : false;
+
+type CloseDeep<T> = T extends OpenBranded
+  ? never
+  : T extends Primitive | AnyFunction
+    ? T
+    : T extends object
+      ? { [K in keyof T]: Closed<T[K]> }
+      : T;
+
+/**
+ * Removes `Open` from `T`, deeply. Request params use it so that only known
+ * enum values can be sent. Returns `T` unchanged when it has no open enum.
+ */
+export type Closed<T> = IsAny<T> extends true ? T : HasOpen<T> extends true ? CloseDeep<T> : T;
+
 // ================================
 // Internal Type Definitions
 // ================================
@@ -255,6 +305,7 @@ export interface APITypes {
     <T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
     caseInsensitive<T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
   };
+  openEnum: <T extends readonly string[]>(...values: T) => TypeDef<T[number] | Open>;
 
   id: TypeDef<string | number>;
   string: TypeDef<string>;
@@ -308,12 +359,14 @@ export type ExtractType<T> =
       ? ExtractType<U>
       : T extends (...args: infer V) => infer Q
         ? (...args: V) => ExtractType<Q>
-        : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
-          T extends Date
+        : T extends OpenBranded
           ? T
-          : T extends object
-            ? { [K in keyof T]: ExtractType<T[K]> }
-            : T;
+          : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
+            T extends Date
+            ? T
+            : T extends object
+              ? { [K in keyof T]: ExtractType<T[K]> }
+              : T;
 
 export type TypeDefShape = Record<string, TypeDef> | TypeDef;
 

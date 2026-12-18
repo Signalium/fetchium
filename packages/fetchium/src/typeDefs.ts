@@ -13,6 +13,7 @@ import {
   LiveValueOptions,
   Mask,
   ObjectDef,
+  Open,
   RECORD_KEY,
   TypeDef,
   UnionDef,
@@ -55,6 +56,9 @@ if (IS_DEV) {
     if (typeof a === 'string') return a === b;
 
     if (a instanceof Set && b instanceof Set) {
+      const aIsOpen = a instanceof OpenEnumSet;
+      const bIsOpen = b instanceof OpenEnumSet;
+      if (aIsOpen !== bIsOpen) return false;
       return setsEqual(a, b);
     }
 
@@ -79,6 +83,9 @@ if (IS_DEV) {
       const aFormat = aMask >> SHIFT;
       const bFormat = bMask >> SHIFT;
       if (aFormat !== 0 && bFormat !== 0 && aFormat !== bFormat) return false;
+      const aIsOpen = a.values instanceof OpenEnumSet;
+      const bIsOpen = b.values instanceof OpenEnumSet;
+      if (aIsOpen !== bIsOpen) return false;
 
       if (a.shape === b.shape) return true;
 
@@ -160,7 +167,7 @@ function mergeObjectShapes(
         const fieldDef = shape?.[key];
         if (fieldDef === undefined) continue;
         variantPresent++;
-        if (!(fieldDef instanceof Set)) allSets = false;
+        if (!(fieldDef instanceof Set) || fieldDef instanceof OpenEnumSet) allSets = false;
       }
 
       if (allSets && variantPresent > 0) {
@@ -402,6 +409,26 @@ const CASE_INSENSITIVE_SET_SEED = 0x43494553;
 
 registerCustomHash(CaseInsensitiveSet, set => {
   let sum = CASE_INSENSITIVE_SET_SEED;
+  for (const value of set) {
+    sum += hashValue(value);
+  }
+  return sum >>> 0;
+});
+
+// -----------------------------------------------------------------------------
+// Open Enum Set
+// -----------------------------------------------------------------------------
+
+/**
+ * Enum values for `t.openEnum`. Parsing passes unknown strings through with a
+ * warning instead of rejecting them.
+ */
+export class OpenEnumSet extends Set<string | boolean | number> {}
+
+const OPEN_ENUM_SET_SEED = 0x4f50454e;
+
+registerCustomHash(OpenEnumSet, set => {
+  let sum = OPEN_ENUM_SET_SEED;
   for (const value of set) {
     sum += hashValue(value);
   }
@@ -684,8 +711,11 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
 
     if (type instanceof Set) {
       if (values === undefined) {
-        values = new Set(type);
+        values = type instanceof OpenEnumSet ? new OpenEnumSet(type) : new Set(type);
       } else {
+        if (type instanceof OpenEnumSet && !(values instanceof OpenEnumSet)) {
+          values = new OpenEnumSet(values);
+        }
         for (const val of type) {
           values.add(val);
         }
@@ -723,7 +753,11 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
   }
 
   if (defCount === 1) {
-    return ValidatorDef.cloneWith(firstDef as ValidatorDef<any>, mask) as unknown as R;
+    const def = ValidatorDef.cloneWith(firstDef as ValidatorDef<any>, mask);
+    if (values instanceof OpenEnumSet) {
+      def.values = def.values === undefined ? values : new OpenEnumSet([...def.values, ...values]);
+    }
+    return def as unknown as R;
   }
 
   const finalMask = mask | defMask | Mask.UNION;
@@ -789,6 +823,10 @@ const defineEnum = (<T extends readonly (string | boolean | number)[]>(...values
   ...values: T
 ): TypeDef<T[number]> => {
   return new CaseInsensitiveSet(values as unknown as T[number][]) as unknown as TypeDef<T[number]>;
+};
+
+const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[number] | Open> => {
+  return new OpenEnumSet(values) as unknown as TypeDef<T[number] | Open>;
 };
 
 // -----------------------------------------------------------------------------
@@ -1133,6 +1171,7 @@ export const t: APITypes = {
   variant: defineVariant,
   const: defineConst,
   enum: defineEnum,
+  openEnum: defineOpenEnum,
   id: (Mask.ID | Mask.STRING | Mask.NUMBER) as unknown as TypeDef<string | number>,
   string: Mask.STRING as unknown as TypeDef<string>,
   number: Mask.NUMBER as unknown as TypeDef<number>,

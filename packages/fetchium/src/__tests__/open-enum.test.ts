@@ -1,0 +1,309 @@
+import { describe, it, expect, vi } from 'vitest';
+import { hashValue } from 'signalium/utils';
+import { t, getEntityDef, ValidatorDef } from '../typeDefs.js';
+import { Entity } from '../proxy.js';
+import { RESTQuery } from '../rest/index.js';
+import { fetchQuery } from '../query.js';
+import { typeToString } from '../errors.js';
+import { dataSatisfiesDef, parseValue } from '../parseEntities.js';
+import { createTestClient, testWithClient } from './utils.js';
+import type { InternalObjectFieldTypeDef } from '../types.js';
+
+const Frequency = t.openEnum('low', 'high');
+
+function parseWithWarn(value: unknown, def: Parameters<typeof parseValue>[1]) {
+  const warn = vi.fn();
+  const result = parseValue(value, def, 'test', warn);
+  return { result, warn };
+}
+
+describe('t.openEnum', () => {
+  describe('parsing', () => {
+    it('returns known values without warning', () => {
+      const { result, warn } = parseWithWarn('low', Frequency);
+      expect(result).toBe('low');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('passes unknown string values through with a warning', () => {
+      const { result, warn } = parseWithWarn('standard', Frequency);
+      expect(result).toBe('standard');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith('Unknown value for open enum, passing it through', {
+        value: 'standard',
+        path: 'test',
+        expected: '"low" | "high" | string',
+      });
+    });
+
+    it('throws on a wrong type for a required field', () => {
+      expect(() => parseValue(42, Frequency, 'test')).toThrow(TypeError);
+      expect(() => parseValue(null, Frequency, 'test')).toThrow(TypeError);
+      expect(() => parseValue(undefined, Frequency, 'test')).toThrow(TypeError);
+    });
+
+    it('optional: passes unknown values through and defaults a wrong type to undefined', () => {
+      const def = t.optional(Frequency);
+      expect(parseWithWarn(undefined, def)).toEqual({ result: undefined, warn: expect.any(Function) });
+
+      const unknown = parseWithWarn('standard', def);
+      expect(unknown.result).toBe('standard');
+      expect(unknown.warn).toHaveBeenCalledTimes(1);
+      expect(unknown.warn.mock.calls[0][0]).toBe('Unknown value for open enum, passing it through');
+
+      const wrongType = parseWithWarn(42, def);
+      expect(wrongType.result).toBeUndefined();
+      expect(wrongType.warn).toHaveBeenCalledTimes(1);
+      expect(wrongType.warn.mock.calls[0][0]).toBe('Invalid value for optional type, defaulting to undefined');
+    });
+
+    it('nullable: accepts null and unknown values, throws on a wrong type', () => {
+      const def = t.nullable(Frequency);
+      expect(parseValue(null, def, 'test')).toBeNull();
+      expect(parseValue('high', def, 'test')).toBe('high');
+
+      const { result, warn } = parseWithWarn('standard', def);
+      expect(result).toBe('standard');
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
+    });
+
+    it('nullish: stays open', () => {
+      const { result, warn } = parseWithWarn('standard', t.nullish(Frequency));
+      expect(result).toBe('standard');
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('warns once per unknown value inside an array', () => {
+      const { result, warn } = parseWithWarn(['low', 'standard', 'high', 'daily'], t.array(Frequency));
+      expect(result).toEqual(['low', 'standard', 'high', 'daily']);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn.mock.calls.map(call => (call[1] as { value: unknown; path: string }).value)).toEqual([
+        'standard',
+        'daily',
+      ]);
+      expect(warn.mock.calls.map(call => (call[1] as { path: string }).path)).toEqual(['test[1]', 'test[3]']);
+    });
+
+    it('filters a wrong-typed array item like a closed enum', () => {
+      const { result, warn } = parseWithWarn(['low', 42], t.array(Frequency));
+      expect(result).toEqual(['low']);
+      expect(warn.mock.calls[0][0]).toBe('Failed to parse array item, filtering out');
+    });
+
+    it('does not change t.enum', () => {
+      expect(() => parseValue('standard', t.enum('low', 'high'), 'test')).toThrow(TypeError);
+      expect(() => parseValue('standard', t.optional(t.enum('low', 'high')), 'test')).not.toThrow();
+      expect(parseValue('standard', t.optional(t.enum('low', 'high')), 'test')).toBeUndefined();
+    });
+  });
+
+  describe('unions', () => {
+    it('a union with a closed enum is open', () => {
+      const def = t.union(t.enum('a'), t.openEnum('b'));
+      expect(parseValue('a', def, 'test')).toBe('a');
+      expect(parseValue('b', def, 'test')).toBe('b');
+
+      const { result, warn } = parseWithWarn('c', def);
+      expect(result).toBe('c');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
+    });
+
+    it('a union of closed enums stays closed', () => {
+      expect(() => parseValue('c', t.union(t.enum('a'), t.enum('b')), 'test')).toThrow(TypeError);
+    });
+
+    it('a union with one object member is open', () => {
+      const def = t.union(Frequency, t.object({ kind: t.string }));
+      expect(parseValue({ kind: 'x' }, def, 'test')).toEqual({ kind: 'x' });
+      expect(parseValue('low', def, 'test')).toBe('low');
+
+      const { result, warn } = parseWithWarn('standard', def);
+      expect(result).toBe('standard');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
+    });
+
+    it('keeps the values of a nested union with object members', () => {
+      const inner = t.union(
+        t.enum('x'),
+        t.object({ type: t.typename('A'), a: t.number }),
+        t.object({ type: t.typename('B'), b: t.number }),
+      );
+      const def = t.union(inner, t.openEnum('b'));
+      const warn = vi.fn();
+      expect(parseValue('x', def, 'test', warn)).toBe('x');
+      expect(parseValue('b', def, 'test', warn)).toBe('b');
+      expect(warn).not.toHaveBeenCalled();
+      expect(parseValue('c', def, 'test', warn)).toBe('c');
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('a union with several object members is open', () => {
+      const def = t.union(
+        Frequency,
+        t.object({ __typename: t.typename('A'), a: t.string }),
+        t.object({ __typename: t.typename('B'), b: t.number }),
+      );
+      expect(parseValue({ __typename: 'B', b: 1 }, def, 'test')).toEqual({ __typename: 'B', b: 1 });
+
+      const { result, warn } = parseWithWarn('standard', def);
+      expect(result).toBe('standard');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
+    });
+
+    it('optional union with an object member stays open', () => {
+      const def = t.optional(t.union(Frequency, t.object({ kind: t.string })));
+      expect(parseValue('standard', def, 'test')).toBe('standard');
+      expect(parseValue(42, def, 'test')).toBeUndefined();
+    });
+  });
+
+  describe('typeToString and hashing', () => {
+    it('renders open enums with a trailing string', () => {
+      expect(typeToString(Frequency as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high" | string');
+      expect(typeToString(t.optional(Frequency) as unknown as InternalObjectFieldTypeDef)).toBe(
+        '"low" | "high" | string | undefined',
+      );
+      expect(typeToString(t.enum('low', 'high') as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high"');
+    });
+
+    it('does not hash equal to a closed enum with the same values', () => {
+      expect(hashValue(Frequency)).not.toBe(hashValue(t.enum('low', 'high')));
+      expect(hashValue(Frequency)).toBe(hashValue(t.openEnum('low', 'high')));
+    });
+  });
+
+  describe('entities', () => {
+    class Alert extends Entity {
+      __typename = t.typename('Alert');
+      id = t.id;
+      frequency = Frequency;
+      channels = t.array(t.openEnum('email', 'push'));
+    }
+
+    it('keeps unknown values from a query response and warns per value', async () => {
+      const warn = vi.fn();
+      const { client, mockFetch } = createTestClient({ log: { warn } });
+      mockFetch.get('/alert', {
+        alert: { __typename: 'Alert', id: 1, frequency: 'standard', channels: ['email', 'sms', 'pager'] },
+      });
+
+      try {
+        await testWithClient(client, async () => {
+          class GetAlert extends RESTQuery {
+            path = '/alert';
+            result = { alert: t.entity(Alert) };
+          }
+          const { alert } = await fetchQuery(GetAlert);
+          expect(alert.frequency).toBe('standard');
+          expect(alert.channels).toEqual(['email', 'sms', 'pager']);
+        });
+      } finally {
+        client.destroy();
+      }
+
+      const unknownValues = warn.mock.calls
+        .filter(call => call[0] === 'Unknown value for open enum, passing it through')
+        .map(call => (call[1] as { value: unknown }).value);
+      expect(unknownValues).toEqual(['standard', 'sms', 'pager']);
+    });
+
+    it('cache trust: an unknown value satisfies an open enum but not a closed one', () => {
+      class OpenAlert extends Entity {
+        __typename = t.typename('TrustAlert');
+        id = t.id;
+        frequency = t.openEnum('low', 'high');
+        optionalFrequency = t.optional(t.openEnum('low', 'high'));
+      }
+      class ClosedAlert extends Entity {
+        __typename = t.typename('TrustAlert');
+        id = t.id;
+        frequency = t.enum('low', 'high');
+      }
+      class OptionalClosedAlert extends Entity {
+        __typename = t.typename('TrustAlert');
+        id = t.id;
+        optionalFrequency = t.optional(t.enum('low', 'high'));
+      }
+
+      const { client } = createTestClient();
+      try {
+        const openDef = getEntityDef(OpenAlert) as ValidatorDef<unknown>;
+        const data = { __typename: 'TrustAlert', id: 1, frequency: 'standard', optionalFrequency: 'daily' };
+        expect(dataSatisfiesDef(data, openDef, client, new Map())).toBe(true);
+        expect(dataSatisfiesDef({ ...data, frequency: 42 }, openDef, client, new Map())).toBe(false);
+        expect(dataSatisfiesDef({ ...data, optionalFrequency: 42 }, openDef, client, new Map())).toBe(false);
+
+        const closedDef = getEntityDef(ClosedAlert) as ValidatorDef<unknown>;
+        expect(dataSatisfiesDef(data, closedDef, client, new Map())).toBe(false);
+        expect(dataSatisfiesDef({ ...data, frequency: 'low' }, closedDef, client, new Map())).toBe(true);
+
+        const optionalClosedDef = getEntityDef(OptionalClosedAlert) as ValidatorDef<unknown>;
+        expect(dataSatisfiesDef(data, optionalClosedDef, client, new Map())).toBe(false);
+      } finally {
+        client.destroy();
+      }
+    });
+
+    it('dev: open and closed enums on the same field are incompatible across a shared typename', () => {
+      class OpenA extends Entity {
+        __typename = t.typename('MixA');
+        id = t.id;
+        frequency = t.openEnum('low', 'high');
+      }
+      class ClosedA extends Entity {
+        __typename = t.typename('MixA');
+        id = t.id;
+        frequency = t.enum('low', 'high');
+      }
+      class OptionalOpenB extends Entity {
+        __typename = t.typename('MixB');
+        id = t.id;
+        frequency = t.optional(t.openEnum('low', 'high'));
+      }
+      class OptionalClosedB extends Entity {
+        __typename = t.typename('MixB');
+        id = t.id;
+        frequency = t.optional(t.enum('low', 'high'));
+      }
+      class OtherOpenA extends Entity {
+        __typename = t.typename('MixA');
+        id = t.id;
+        frequency = t.openEnum('low', 'high');
+      }
+      class OtherOptionalOpenB extends Entity {
+        __typename = t.typename('MixB');
+        id = t.id;
+        frequency = t.optional(t.openEnum('low', 'high'));
+      }
+
+      const incompatible = "incompatible type for field 'frequency'";
+      expect(() => ValidatorDef.merge([getEntityDef(OpenA), getEntityDef(ClosedA)])).toThrow(incompatible);
+      expect(() => ValidatorDef.merge([getEntityDef(OptionalOpenB), getEntityDef(OptionalClosedB)])).toThrow(
+        incompatible,
+      );
+      expect(() => ValidatorDef.merge([getEntityDef(OpenA), getEntityDef(OtherOpenA)])).not.toThrow();
+      expect(() => ValidatorDef.merge([getEntityDef(OptionalOpenB), getEntityDef(OtherOptionalOpenB)])).not.toThrow();
+    });
+
+    it('an open enum is not a variant tag', () => {
+      class Card extends Entity {
+        __typename = t.typename('VariantCard');
+        id = t.id;
+        kind = t.variant('a');
+      }
+      class OpenCard extends Entity {
+        __typename = t.typename('VariantCard');
+        id = t.id;
+        kind = t.openEnum('a', 'b');
+      }
+      expect(() => ValidatorDef.merge([getEntityDef(Card), getEntityDef(OpenCard)])).toThrow(
+        "incompatible type for field 'kind'",
+      );
+    });
+  });
+});

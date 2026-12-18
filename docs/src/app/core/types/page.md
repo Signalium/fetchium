@@ -61,6 +61,7 @@ In addition to these basic primitives, there are a number of additional special 
 | `t.const(value)`                    | Literal type of `value` | Constant value                                                                                                                                                                                    |
 | `t.enum(...values)`                 | Union of literals       | One of a set of constant values                                                                                                                                                                   |
 | `t.enum.caseInsensitive(...values)` | Union of literals       | Case-insensitive set of values. All values get coerced to the casing in the _definition_. While not _recommended_, this is helpful for legacy APIs which may have inconsistent casing             |
+| `t.openEnum(...values)`             | Literals \| `Open`      | String enum that accepts values added later. Unknown strings pass through with a warning; see [Open Enums](#open-enums)                                                                           |
 | `t.typename(value)`                 | Literal string          | Type identifier for object and [Entity](/core/entities) types                                                                                                                                     |
 | `t.variant(value)`                  | Literal string          | Variant tag for object and [Entity](/core/entities) types that share a typename in a union. Validates like `t.const(value)`; see [Unions with Shared Typenames](#unions-with-shared-typenames)    |
 | `t.id`                              | `string \| number`      | Identifier for [Entity](/core/entities) types                                                                                                                                                     |
@@ -146,6 +147,37 @@ While these types of failures are typically expected, you may still want to know
 
 Failures can be captured by passing in a custom `log` object when creating the QueryClient. These failures are captured via `log.warn`, which has the same type signature as `console.warn`.
 {% /callout %}
+
+### Open Enums
+
+`t.enum` throws on a value it does not list, so a backend that adds an enum value breaks clients that are already shipped. For response enums that may grow, use `t.openEnum`:
+
+```ts
+class Alert extends Entity {
+  __typename = t.typename('Alert');
+  id = t.id;
+  frequency = t.openEnum('low', 'high');
+}
+```
+
+An unknown string such as `'standard'` is returned unchanged and reported through `log.warn`. A value of the wrong type (such as `42`) is handled like `t.enum`: it throws for a required field, and falls back to `undefined` for an optional one.
+
+The field type is `'low' | 'high' | Open`. Editors still suggest the known values, and a `switch` over the field needs a `default` branch for values the client does not know yet:
+
+```ts
+switch (alert.frequency) {
+  case 'low':
+    return 'Low';
+  case 'high':
+    return 'High';
+  default:
+    return alert.frequency; // a value added after this client shipped
+}
+```
+
+Query and mutation params stay strict: the params type removes `Open`, so only known values can be sent. `Closed<T>` is exported for doing the same in your own types.
+
+Use `t.openEnum` for response values the server may extend, such as statuses, categories or display hints. Keep `t.enum` when an unknown value means the client cannot work correctly, and for request params. `t.openEnum` takes string values only.
 
 ### Parse Results
 
