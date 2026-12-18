@@ -840,8 +840,9 @@ export class QueryInstance<T extends Query> {
       this.updatedAt = now;
       this.saveQueryMetadata();
       return result;
-    } catch {
+    } catch (error) {
       // The first send() returns the same data and reports the error.
+      this.queryClient.getContext().log?.warn?.('Failed to apply pre-fulfilled topic, fetching instead', error);
       this.updatedAt = previousUpdatedAt;
       return undefined;
     }
