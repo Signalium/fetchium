@@ -100,7 +100,7 @@ describe('t.openEnum', () => {
   });
 
   describe('unions', () => {
-    it('a union with a closed enum is open', () => {
+    it('a union of an open and a closed enum is open', () => {
       const def = t.union(t.enum('a'), t.openEnum('b'));
       expect(parseValue('a', def, 'test')).toBe('a');
       expect(parseValue('b', def, 'test')).toBe('b');
@@ -156,7 +156,7 @@ describe('t.openEnum', () => {
       expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
     });
 
-    it('optional union with object members stays open', () => {
+    it('an optional union with object members stays open', () => {
       const def = t.optional(
         t.union(
           Frequency,
@@ -305,7 +305,7 @@ describe('t.openEnum', () => {
       expect(() => ValidatorDef.merge([getEntityDef(OptionalOpenB), getEntityDef(OtherOptionalOpenB)])).not.toThrow();
     });
 
-    it('throws in dev when the open and closed enums are inside an array, record or result', () => {
+    it('throws in dev when open and closed enums are inside an array, record or result', () => {
       const wrappers = [t.array, t.record, t.result] as const;
       for (const [i, wrap] of wrappers.entries()) {
         const typename = `Wrapped${i}`;
@@ -337,7 +337,7 @@ describe('t.openEnum', () => {
       expect(() => ValidatorDef.merge([getEntityDef(ClosedA), getEntityDef(ClosedB)])).not.toThrow();
     });
 
-    it('throws in dev when the open and closed enums are inside a union member or a live value', () => {
+    it('throws in dev when open and closed enums are inside a union member or a live value', () => {
       class Source extends Entity {
         __typename = t.typename('LiveSource');
         id = t.id;

@@ -49,7 +49,7 @@ if (IS_DEV) {
   const isFieldMap = (shape: unknown): shape is Record<string | symbol, unknown> =>
     typeof shape === 'object' && shape !== null && !(shape instanceof Set) && !(shape instanceof ValidatorDef);
 
-  // Walks both definitions in step and compares only whether each enum is open,
+  // Walks both definitions together and compares only whether each enum is open,
   // so closed enums with different values stay compatible.
   const enumOpennessDiffers = (a: unknown, b: unknown, visited: Map<object, Set<object>>): boolean => {
     if (a === b) return false;
@@ -58,7 +58,7 @@ if (IS_DEV) {
     if (aOpen !== undefined && bOpen !== undefined && aOpen !== bOpen) return true;
     if (a instanceof VariantGroup && b instanceof VariantGroup) return childOpennessDiffers(a.defs, b.defs, visited);
     if (!(a instanceof ValidatorDef) || !(b instanceof ValidatorDef)) return false;
-    // Pairs, not single defs: one def can be compared against several others. Entities can reference themselves.
+    // Track pairs: one def can be compared with several others, and entities can reference themselves.
     let seen = visited.get(a);
     if (seen === undefined) visited.set(a, (seen = new Set()));
     if (seen.has(b)) return false;
@@ -72,7 +72,7 @@ if (IS_DEV) {
     return enumOpennessDiffers(a.shape, b.shape, visited);
   };
 
-  // Reflect.ownKeys: a union's array and record members sit under symbol keys.
+  // A union keeps its array and record members under symbol keys, which `Object.keys` skips.
   const childOpennessDiffers = (
     a: Record<string | symbol, unknown>,
     b: Record<string | symbol, unknown>,

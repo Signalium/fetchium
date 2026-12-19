@@ -153,10 +153,12 @@ Failures can be captured by passing in a custom `log` object when creating the Q
 `t.enum` throws on a value that it does not list. If the server adds a value, apps that are already released break. For response enums that can get new values, use `t.openEnum`:
 
 ```ts
+const Frequency = t.openEnum('low', 'high');
+
 class Alert extends Entity {
   __typename = t.typename('Alert');
   id = t.id;
-  frequency = t.openEnum('low', 'high');
+  frequency = Frequency;
 }
 ```
 
@@ -180,15 +182,13 @@ Query and mutation params accept only known values. A check such as `alert.frequ
 ```ts
 import { isKnownEnumValue } from 'fetchium';
 
-const Frequency = t.openEnum('low', 'high');
-
 if (isKnownEnumValue(Frequency, alert.frequency)) {
   // alert.frequency is 'low' | 'high' here
   updateAlert.run({ frequency: alert.frequency });
 }
 ```
 
-For a whole params type, use `ExtractParamsType<T>`.
+To type params in your own code, use `ExtractParamsType<T['params']>`.
 
 Use `t.openEnum` for response values that the server can extend, such as statuses or categories. Use `t.enum` for request params, and when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
 
