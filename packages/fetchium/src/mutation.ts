@@ -1,6 +1,6 @@
 import { getContext, ReactiveTask } from 'signalium';
 import {
-  ClosedEnums,
+  ExtractParamsType,
   ExtractType,
   InternalTypeDef,
   MutationEffects,
@@ -173,7 +173,7 @@ function readsResult(value: unknown): boolean {
 
 export function getMutation<T extends Mutation>(
   MutationClass: new () => T,
-): ReactiveTask<Readonly<ExtractType<T['result']>>, [ClosedEnums<ExtractType<T['params']>>]> {
+): ReactiveTask<Readonly<ExtractType<T['result']>>, [ExtractParamsType<T['params']>]> {
   const getMutationDef = buildMutationDefinition(MutationClass);
 
   const queryClient = getContext(QueryClientContext);

@@ -1,5 +1,14 @@
 import { getContext } from 'signalium';
-import { ClosedEnums, ExtractType, TypeDef, TypeDefShape, RetryConfig, QueryPromise, Mask, QUERY_ID } from './types.js';
+import {
+  ExtractParamsType,
+  ExtractType,
+  TypeDef,
+  TypeDefShape,
+  RetryConfig,
+  QueryPromise,
+  Mask,
+  QUERY_ID,
+} from './types.js';
 import {
   QueryCacheOptions,
   QueryConfigOptions,
@@ -204,7 +213,7 @@ export class QueryDefinition<Params extends QueryParams | undefined, Result, Str
 
 export type ExtractQueryParams<T extends Query> =
   T['params'] extends Record<string, TypeDef>
-    ? ClosedEnums<{ [K in keyof T['params']]: ExtractType<T['params'][K]> }>
+    ? { [K in keyof T['params']]: ExtractParamsType<T['params'][K]> }
     : // eslint-disable-next-line @typescript-eslint/no-empty-object-type
       {};
 
@@ -227,9 +236,9 @@ export function getQueryDefinition(QueryClass: new () => Query): QueryDefinition
 
 export function fetchQuery<T extends Query>(
   QueryClass: new () => T,
-  ...args: HasRequiredKeys<ClosedEnums<ExtractType<T['params']>>> extends true
-    ? [params: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>>]
-    : [params?: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>> | undefined]
+  ...args: HasRequiredKeys<ExtractParamsType<T['params']>> extends true
+    ? [params: Optionalize<Signalize<ExtractParamsType<T['params']>>>]
+    : [params?: Optionalize<Signalize<ExtractParamsType<T['params']>>> | undefined]
 ): QueryPromise<T> {
   const queryDef = QueryDefinition.for(QueryClass);
 
@@ -251,7 +260,7 @@ export function fetchQuery<T extends Query>(
  */
 export function peekQuery<T extends Query>(
   QueryClass: new () => T,
-  params: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>> | undefined,
+  params: Optionalize<Signalize<ExtractParamsType<T['params']>>> | undefined,
 ): QueryPromise<T> {
   const queryClient = getContext(QueryClientContext);
 

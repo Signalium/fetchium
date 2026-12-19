@@ -11,7 +11,7 @@ export type {
 } from './QueryClient.js';
 export { QueryAdapter } from './QueryAdapter.js';
 export type { IQueryClientForAdapter } from './QueryAdapter.js';
-export { t, registerFormat } from './typeDefs.js';
+export { t, registerFormat, isKnownEnumValue } from './typeDefs.js';
 export { Query, fetchQuery, queryKeyForClass } from './query.js';
 export { Mutation, getMutation, mutationKeyForClass } from './mutation.js';
 export type { MutationDefinition } from './mutation.js';

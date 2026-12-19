@@ -505,7 +505,7 @@ Fetches a query reactively. Must be called within a reactive context where `Quer
 ```ts
 function getMutation<T extends Mutation>(
   MutationClass: new () => T,
-): ReactiveTask<ExtractType<T['result']>, [ExtractType<T['params']>]>;
+): ReactiveTask<ExtractType<T['result']>, [ExtractParamsType<T['params']>]>;
 ```
 
 Returns a `ReactiveTask` for executing a mutation. Must be called within a reactive context where `QueryClientContext` is provided.
@@ -587,6 +587,24 @@ Deep clones an entity or object, returning a plain mutable copy. The draft is no
 | `value`   | `T`  | The entity or object to clone. |
 
 **Returns:** `Draft<T>` — a recursively mutable deep clone.
+
+---
+
+### `isKnownEnumValue`
+
+```ts
+function isKnownEnumValue<T extends string>(
+  def: TypeDef<T>,
+  value: NoInfer<T>,
+): value is Exclude<T, UnknownEnumValue>;
+```
+
+Returns `true` when `value` is one of the values listed in the `t.openEnum` definition `def`. Use it before you send a response value as a param or use it as a key: `===` and `switch` do not remove `UnknownEnumValue` from the type. `value` must come from the same enum as `def`.
+
+| Parameter | Type         | Description                       |
+| --------- | ------------ | --------------------------------- |
+| `def`     | `TypeDef<T>` | The `t.openEnum(...)` definition. |
+| `value`   | `T`          | The value to check.               |
 
 ---
 
@@ -740,18 +758,18 @@ The `t` object provides a declarative type definition DSL for describing query p
 
 ### Utility types
 
-| Type                    | Definition                           | Description                                                                                                                               |
-| ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `TypeDef<T>`            | Branded phantom type                 | Represents a type definition in the public API.                                                                                           |
-| `TypeDefShape`          | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                                                             |
-| `ExtractType<T>`        | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                                                                         |
-| `ExtractQueryParams<T>` | Conditional type                     | Extracts the params type from a `Query` subclass.                                                                                         |
-| `UnknownEnumValue`      | Branded `string`                     | A `t.openEnum` value that is not in its list.                                                                                             |
-| `ClosedEnums<T>`        | Recursive mapped type                | Removes `UnknownEnumValue` from `T` at every depth. Applied to query and mutation params. Returns `T` unchanged when it has no open enum. |
-| `Draft<T>`              | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                                                             |
-| `ParseResult<T>`        | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                                                                           |
-| `ParseSuccess<T>`       | `{ success: true; value: T }`        | Successful parse.                                                                                                                         |
-| `ParseError`            | `{ success: false; error: Error }`   | Failed parse.                                                                                                                             |
+| Type                    | Definition                           | Description                                                                                                                                              |
+| ----------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TypeDef<T>`            | Branded phantom type                 | Represents a type definition in the public API.                                                                                                          |
+| `TypeDefShape`          | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                                                                            |
+| `ExtractType<T>`        | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                                                                                        |
+| `ExtractQueryParams<T>` | Conditional type                     | Extracts the params type from a `Query` subclass.                                                                                                        |
+| `UnknownEnumValue`      | Branded `string`                     | A `t.openEnum` value that is not in its list.                                                                                                            |
+| `ExtractParamsType<T>`  | Conditional type                     | Like `ExtractType<T>`, but removes `UnknownEnumValue`. The type of query and mutation params. Like `ExtractType`, it does not look inside `Date` values. |
+| `Draft<T>`              | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                                                                            |
+| `ParseResult<T>`        | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                                                                                          |
+| `ParseSuccess<T>`       | `{ success: true; value: T }`        | Successful parse.                                                                                                                                        |
+| `ParseError`            | `{ success: false; error: Error }`   | Failed parse.                                                                                                                                            |
 
 ### Store types
 

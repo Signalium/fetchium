@@ -1,14 +1,14 @@
 import { useMemo } from 'react';
 import { useReactive } from 'signalium/react';
 import { hashValue } from 'signalium/utils';
-import { ClosedEnums, ExtractType, QueryPromise } from '../types.js';
+import { ExtractParamsType, ExtractType, QueryPromise } from '../types.js';
 import { fetchQuery, peekQuery, Query } from '../query.js';
 import { HasRequiredKeys, Optionalize, Signalize } from '../type-utils.js';
 
 type QueryArgs<T extends Query> =
-  HasRequiredKeys<ClosedEnums<ExtractType<T['params']>>> extends true
-    ? [params: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>>]
-    : [params?: Optionalize<Signalize<ClosedEnums<ExtractType<T['params']>>>> | undefined];
+  HasRequiredKeys<ExtractParamsType<T['params']>> extends true
+    ? [params: Optionalize<Signalize<ExtractParamsType<T['params']>>>]
+    : [params?: Optionalize<Signalize<ExtractParamsType<T['params']>>> | undefined];
 
 /**
  * Dev-only counter exported for tests to assert thunk identity stability
@@ -32,7 +32,7 @@ export function __debug_resetThunkAllocations(): void {
  */
 export function useQuery<T extends Query>(
   QueryClass: new () => T,
-  ...args: HasRequiredKeys<ClosedEnums<ExtractType<T['params']>>> extends true
+  ...args: HasRequiredKeys<ExtractParamsType<T['params']>> extends true
     ? [params: QueryArgs<T>[0], options?: { enabled?: boolean }]
     : [params?: QueryArgs<T>[0], options?: { enabled?: boolean }]
 ): QueryPromise<T> {

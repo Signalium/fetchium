@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { hashValue } from 'signalium/utils';
-import { t, getEntityDef, ValidatorDef } from '../typeDefs.js';
+import { t, getEntityDef, isKnownEnumValue, ValidatorDef } from '../typeDefs.js';
 import { Entity } from '../proxy.js';
 import { RESTQuery } from '../rest/index.js';
 import { fetchQuery } from '../query.js';
 import { typeToString } from '../errors.js';
 import { dataSatisfiesDef, parseValue } from '../parseEntities.js';
 import { createTestClient, testWithClient } from './utils.js';
-import type { InternalObjectFieldTypeDef } from '../types.js';
+import type { ExtractType, InternalObjectFieldTypeDef } from '../types.js';
 
 const Frequency = t.openEnum('low', 'high');
 
@@ -169,6 +169,14 @@ describe('t.openEnum', () => {
     });
   });
 
+  describe('isKnownEnumValue', () => {
+    it('is true for listed values and false for unknown ones', () => {
+      const parse = (value: string) => parseValue(value, Frequency, 'test') as ExtractType<typeof Frequency>;
+      expect(isKnownEnumValue(Frequency, parse('low'))).toBe(true);
+      expect(isKnownEnumValue(Frequency, parse('standard'))).toBe(false);
+    });
+  });
+
   describe('error text and hashing', () => {
     it('error text lists the known values and string', () => {
       expect(typeToString(Frequency as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high" | string');
@@ -295,6 +303,89 @@ describe('t.openEnum', () => {
       );
       expect(() => ValidatorDef.merge([getEntityDef(OpenA), getEntityDef(OtherOpenA)])).not.toThrow();
       expect(() => ValidatorDef.merge([getEntityDef(OptionalOpenB), getEntityDef(OtherOptionalOpenB)])).not.toThrow();
+    });
+
+    it('throws in dev when the open and closed enums are inside an array, record or result', () => {
+      const wrappers = [t.array, t.record, t.result] as const;
+      for (const [i, wrap] of wrappers.entries()) {
+        const typename = `Wrapped${i}`;
+        class Open extends Entity {
+          __typename = t.typename(typename);
+          id = t.id;
+          channels = wrap(t.openEnum('email', 'push'));
+        }
+        class Closed extends Entity {
+          __typename = t.typename(typename);
+          id = t.id;
+          channels = wrap(t.enum('email', 'push'));
+        }
+        expect(() => ValidatorDef.merge([getEntityDef(Closed), getEntityDef(Open)])).toThrow(
+          "incompatible type for field 'channels'",
+        );
+      }
+
+      class ClosedA extends Entity {
+        __typename = t.typename('WrappedClosed');
+        id = t.id;
+        channels = t.array(t.enum('email'));
+      }
+      class ClosedB extends Entity {
+        __typename = t.typename('WrappedClosed');
+        id = t.id;
+        channels = t.array(t.enum('push'));
+      }
+      expect(() => ValidatorDef.merge([getEntityDef(ClosedA), getEntityDef(ClosedB)])).not.toThrow();
+    });
+
+    it('throws in dev when the open and closed enums are inside a union member or a live value', () => {
+      class Source extends Entity {
+        __typename = t.typename('LiveSource');
+        id = t.id;
+      }
+      const Other = t.object({ __typename: t.typename('Other'), a: t.string });
+      const fields = [
+        (open: boolean) => t.union(t.array(open ? t.openEnum('email') : t.enum('email')), Other),
+        (open: boolean) => t.union(t.record(open ? t.openEnum('email') : t.enum('email')), Other),
+        (open: boolean) =>
+          t.liveValue(open ? t.openEnum('active') : t.enum('active'), Source, {
+            onCreate: (value: string) => value,
+            onUpdate: (value: string) => value,
+            onDelete: (value: string) => value,
+          }),
+      ];
+      for (const [i, field] of fields.entries()) {
+        const typename = `Nested${i}`;
+        class Open extends Entity {
+          __typename = t.typename(typename);
+          id = t.id;
+          channels = field(true);
+        }
+        class Closed extends Entity {
+          __typename = t.typename(typename);
+          id = t.id;
+          channels = field(false);
+        }
+        expect(() => ValidatorDef.merge([getEntityDef(Closed), getEntityDef(Open)])).toThrow(
+          "incompatible type for field 'channels'",
+        );
+      }
+    });
+
+    it('throws in dev when a shared definition is compared against both an open and a closed enum', () => {
+      const shared = t.object({ f: t.enum('low') });
+      class SharedFirst extends Entity {
+        __typename = t.typename('SharedDef');
+        id = t.id;
+        payload = t.union(t.array(shared), t.record(shared));
+      }
+      class SharedSecond extends Entity {
+        __typename = t.typename('SharedDef');
+        id = t.id;
+        payload = t.union(t.array(t.object({ f: t.enum('low') })), t.record(t.object({ f: t.openEnum('low') })));
+      }
+      const incompatible = "incompatible type for field 'payload'";
+      expect(() => ValidatorDef.merge([getEntityDef(SharedFirst), getEntityDef(SharedSecond)])).toThrow(incompatible);
+      expect(() => ValidatorDef.merge([getEntityDef(SharedSecond), getEntityDef(SharedFirst)])).toThrow(incompatible);
     });
 
     it('an open enum cannot be a variant tag', () => {

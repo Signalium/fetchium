@@ -40,6 +40,50 @@ if (IS_DEV) {
     return true;
   };
 
+  const enumIsOpen = (def: unknown): boolean | undefined => {
+    if (def instanceof Set) return def instanceof OpenEnumSet;
+    if (def instanceof ValidatorDef && def.values !== undefined) return def.values instanceof OpenEnumSet;
+    return undefined;
+  };
+
+  const isFieldMap = (shape: unknown): shape is Record<string | symbol, unknown> =>
+    typeof shape === 'object' && shape !== null && !(shape instanceof Set) && !(shape instanceof ValidatorDef);
+
+  // Walks both definitions in step and compares only whether each enum is open,
+  // so closed enums with different values stay compatible.
+  const enumOpennessDiffers = (a: unknown, b: unknown, visited: Map<object, Set<object>>): boolean => {
+    if (a === b) return false;
+    const aOpen = enumIsOpen(a);
+    const bOpen = enumIsOpen(b);
+    if (aOpen !== undefined && bOpen !== undefined && aOpen !== bOpen) return true;
+    if (a instanceof VariantGroup && b instanceof VariantGroup) return childOpennessDiffers(a.defs, b.defs, visited);
+    if (!(a instanceof ValidatorDef) || !(b instanceof ValidatorDef)) return false;
+    // Pairs, not single defs: one def can be compared against several others. Entities can reference themselves.
+    let seen = visited.get(a);
+    if (seen === undefined) visited.set(a, (seen = new Set()));
+    if (seen.has(b)) return false;
+    seen.add(b);
+    const aLiveValue = a._liveConfig?.valueType;
+    const bLiveValue = b._liveConfig?.valueType;
+    if (aLiveValue !== undefined && bLiveValue !== undefined && enumOpennessDiffers(aLiveValue, bLiveValue, visited)) {
+      return true;
+    }
+    if (isFieldMap(a.shape) && isFieldMap(b.shape)) return childOpennessDiffers(a.shape, b.shape, visited);
+    return enumOpennessDiffers(a.shape, b.shape, visited);
+  };
+
+  // Reflect.ownKeys: a union's array and record members sit under symbol keys.
+  const childOpennessDiffers = (
+    a: Record<string | symbol, unknown>,
+    b: Record<string | symbol, unknown>,
+    visited: Map<object, Set<object>>,
+  ): boolean => {
+    for (const key of Reflect.ownKeys(a)) {
+      if (key in b && enumOpennessDiffers(a[key], b[key], visited)) return true;
+    }
+    return false;
+  };
+
   const fieldTypesCompatible = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
     if (typeof a !== typeof b) return false;
@@ -83,9 +127,7 @@ if (IS_DEV) {
       const aFormat = aMask >> SHIFT;
       const bFormat = bMask >> SHIFT;
       if (aFormat !== 0 && bFormat !== 0 && aFormat !== bFormat) return false;
-      const aIsOpen = a.values instanceof OpenEnumSet;
-      const bIsOpen = b.values instanceof OpenEnumSet;
-      if (aIsOpen !== bIsOpen) return false;
+      if (enumOpennessDiffers(a, b, new Map())) return false;
 
       if (a.shape === b.shape) return true;
 
@@ -833,6 +875,19 @@ const defineEnum = (<T extends readonly (string | boolean | number)[]>(...values
 const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[number] | UnknownEnumValue> => {
   return new OpenEnumSet(values) as unknown as TypeDef<T[number] | UnknownEnumValue>;
 };
+
+/**
+ * Whether `value` is one of the values listed in the `t.openEnum` definition
+ * `def`. Narrows out `UnknownEnumValue`, which `===` and `switch` cannot do.
+ */
+export function isKnownEnumValue<T extends string>(
+  def: TypeDef<T>,
+  // NoInfer: T comes from `def` only, so a value of another enum is a type error.
+  value: NoInfer<T>,
+): value is Exclude<T, UnknownEnumValue> {
+  const values = def as unknown;
+  return values instanceof Set && values.has(value);
+}
 
 // -----------------------------------------------------------------------------
 // Formatted Values

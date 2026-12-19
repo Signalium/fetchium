@@ -1,8 +1,8 @@
-// Type tests for `t.openEnum` and `ClosedEnums<T>`. `npm run check-types` checks
-// them; vitest does not run them.
+// Type tests for `t.openEnum` and `ExtractParamsType<T>`.
+// `npm run check-types` checks them; vitest does not run them.
 
 import { expectTypeOf } from 'vitest';
-import { t } from '../typeDefs.js';
+import { isKnownEnumValue, t } from '../typeDefs.js';
 import { Entity } from '../proxy.js';
 import { fetchQuery, type ExtractQueryParams } from '../query.js';
 import { getMutation } from '../mutation.js';
@@ -10,7 +10,7 @@ import { RESTQuery } from '../rest/index.js';
 import { RESTMutation } from '../rest/index.js';
 import { QueryClient } from '../QueryClient.js';
 import { useQuery, useQueries, useSuspenseQuery } from '../react/index.js';
-import type { ClosedEnums, ExtractType, UnknownEnumValue } from '../types.js';
+import type { ExtractParamsType, ExtractType, UnknownEnumValue } from '../types.js';
 
 const Frequency = t.openEnum('low', 'high');
 type Frequency = ExtractType<typeof Frequency>;
@@ -169,85 +169,14 @@ function useHookParamChecks(): void {
 void useHookParamChecks;
 
 // ============================================================
-// ClosedEnums<T>: removes UnknownEnumValue at every depth, otherwise returns T unchanged
+// ExtractParamsType<T>: removes UnknownEnumValue at every depth
 // ============================================================
 
-expectTypeOf<ClosedEnums<'low' | 'high' | UnknownEnumValue>>().toEqualTypeOf<'low' | 'high'>();
-expectTypeOf<ClosedEnums<{ a: { b: ('x' | UnknownEnumValue)[] } }>>().toEqualTypeOf<{ a: { b: 'x'[] } }>();
-expectTypeOf<ClosedEnums<{ a?: 'x' | UnknownEnumValue }>>().toEqualTypeOf<{ a?: 'x' }>();
-expectTypeOf<ClosedEnums<readonly ('x' | UnknownEnumValue)[]>>().toEqualTypeOf<readonly 'x'[]>();
-expectTypeOf<ClosedEnums<['x' | UnknownEnumValue, number]>>().toEqualTypeOf<['x', number]>();
-type DeepOpen = {
-  a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 'x' | UnknownEnumValue } } } } } } } } } } };
-};
-type DeepClosed = { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 'x' } } } } } } } } } } } };
-expectTypeOf<ClosedEnums<DeepOpen>>().toEqualTypeOf<DeepClosed>();
-interface OpenTreeNode {
-  value: 'x' | UnknownEnumValue;
-  children: OpenTreeNode[];
-}
-expectTypeOf<ClosedEnums<OpenTreeNode>['children'][number]['children'][number]['value']>().toEqualTypeOf<'x'>();
-// Any type with the brand is removed, not only a string.
-type BrandedNumber = number & { readonly __fetchiumUnknownEnum: true };
-expectTypeOf<ClosedEnums<'x' | BrandedNumber>>().toEqualTypeOf<'x'>();
-
-type Branded = string & { readonly __brand: 'UserId' };
-class Point {
-  constructor(
-    public x: number,
-    public y: number,
-  ) {}
-  length(): number {
-    return Math.hypot(this.x, this.y);
-  }
-}
-interface TreeNode {
-  value: string;
-  children: TreeNode[];
-}
-type Unchanged = {
-  name: string;
-  optional?: number;
-  maybe: string | undefined;
-  nullable: 'a' | 'b' | null;
-  list: readonly string[];
-  tuple: [string, number];
-  readonlyTuple: readonly [string, ...number[]];
-  date: Date;
-  point: Point;
-  callback: (value: string) => void;
-  id: Branded;
-  union: { kind: 'a'; a: string } | { kind: 'b'; b: Date };
-  record: Record<string, number>;
-  tree: TreeNode;
-};
-
-expectTypeOf<ClosedEnums<Unchanged>>().toEqualTypeOf<Unchanged>();
-expectTypeOf<ClosedEnums<Unchanged['optional']>>().toEqualTypeOf<number | undefined>();
-expectTypeOf<ClosedEnums<readonly string[]>>().toEqualTypeOf<readonly string[]>();
-expectTypeOf<ClosedEnums<[string, number]>>().toEqualTypeOf<[string, number]>();
-expectTypeOf<ClosedEnums<Date>>().toEqualTypeOf<Date>();
-expectTypeOf<ClosedEnums<Point>>().toEqualTypeOf<Point>();
-expectTypeOf<ClosedEnums<(value: string) => void>>().toEqualTypeOf<(value: string) => void>();
-expectTypeOf<ClosedEnums<Branded>>().toEqualTypeOf<Branded>();
-expectTypeOf<ClosedEnums<'a' | 1 | null>>().toEqualTypeOf<'a' | 1 | null>();
-class User extends Entity {
-  __typename = t.typename('User');
-  id = t.id;
-  name = t.string;
-  friends = t.array(t.entity(User));
-}
-expectTypeOf<ClosedEnums<User>>().toEqualTypeOf<User>();
-expectTypeOf<ClosedEnums<unknown>>().toEqualTypeOf<unknown>();
-// An `any` inside a type is not an open enum.
-class RichDate extends Date {
-  private token = 1;
-  metadata: any;
-}
-expectTypeOf<ClosedEnums<RichDate>>().toEqualTypeOf<RichDate>();
-expectTypeOf<ClosedEnums<{ date: RichDate; extra: any }>>().toEqualTypeOf<{ date: RichDate; extra: any }>();
-expectTypeOf<ClosedEnums<{ extra: any; f: 'x' | UnknownEnumValue }>>().toEqualTypeOf<{ extra: any; f: 'x' }>();
-expectTypeOf<ClosedEnums<never>>().toEqualTypeOf<never>();
+expectTypeOf<ExtractParamsType<'low' | 'high' | UnknownEnumValue>>().toEqualTypeOf<'low' | 'high'>();
+expectTypeOf<ExtractParamsType<{ a: { b: ('x' | UnknownEnumValue)[] } }>>().toEqualTypeOf<{ a: { b: 'x'[] } }>();
+expectTypeOf<ExtractParamsType<{ a?: 'x' | UnknownEnumValue }>>().toEqualTypeOf<{ a?: 'x' }>();
+expectTypeOf<ExtractParamsType<['x' | UnknownEnumValue, number]>>().toEqualTypeOf<['x', number]>();
+expectTypeOf<ExtractParamsType<[metadata: any, f: 'x' | UnknownEnumValue]>>().toEqualTypeOf<[metadata: any, f: 'x']>();
 
 // Params without open enums keep their exact type.
 class GetUser extends RESTQuery {
@@ -255,4 +184,151 @@ class GetUser extends RESTQuery {
   params = { id: t.string, tags: t.optional(t.array(t.enum('a', 'b'))), since: t.optional(t.format('date')) };
   result = { name: t.string };
 }
-expectTypeOf<ClosedEnums<ExtractType<GetUser['params']>>>().toEqualTypeOf<ExtractType<GetUser['params']>>();
+expectTypeOf<ExtractParamsType<GetUser['params']>>().toEqualTypeOf<ExtractType<GetUser['params']>>();
+
+// ============================================================
+// ExtractParamsType: params of these types compile as they do without open enums
+// ============================================================
+
+expectTypeOf<ExtractParamsType<typeof Frequency>>().toEqualTypeOf<'low' | 'high'>();
+
+interface Growing<T> {
+  value: T;
+  next?: Growing<T[]>;
+}
+interface Node0 {
+  tag: 0;
+  n1?: Node1;
+  n2?: Node2;
+  n3?: Node3;
+  n4?: Node4;
+  n5?: Node5;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node1 {
+  tag: 1;
+  n0?: Node0;
+  n2?: Node2;
+  n3?: Node3;
+  n4?: Node4;
+  n5?: Node5;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node2 {
+  tag: 2;
+  n0?: Node0;
+  n1?: Node1;
+  n3?: Node3;
+  n4?: Node4;
+  n5?: Node5;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node3 {
+  tag: 3;
+  n0?: Node0;
+  n1?: Node1;
+  n2?: Node2;
+  n4?: Node4;
+  n5?: Node5;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node4 {
+  tag: 4;
+  n0?: Node0;
+  n1?: Node1;
+  n2?: Node2;
+  n3?: Node3;
+  n5?: Node5;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node5 {
+  tag: 5;
+  n0?: Node0;
+  n1?: Node1;
+  n2?: Node2;
+  n3?: Node3;
+  n4?: Node4;
+  n6?: Node6;
+  n7?: Node7;
+}
+interface Node6 {
+  tag: 6;
+  n0?: Node0;
+  n1?: Node1;
+  n2?: Node2;
+  n3?: Node3;
+  n4?: Node4;
+  n5?: Node5;
+  n7?: Node7;
+}
+interface Node7 {
+  tag: 7;
+  n0?: Node0;
+  n1?: Node1;
+  n2?: Node2;
+  n3?: Node3;
+  n4?: Node4;
+  n5?: Node5;
+  n6?: Node6;
+}
+class PrivateDate extends Date {
+  #token = 1;
+  token(): number {
+    return this.#token;
+  }
+}
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace SignaliumQuery {
+    interface FormatRegistry {
+      openEnumTestGrowing: Growing<number>;
+      openEnumTestGraph: Node0;
+      openEnumTestDateOrOpen: PrivateDate | { frequency: 'low' | UnknownEnumValue };
+    }
+  }
+}
+class GetRecursive extends RESTQuery {
+  path = '/recursive';
+  params = {
+    growing: t.format('openEnumTestGrowing'),
+    graph: t.format('openEnumTestGraph'),
+    dateOrOpen: t.format('openEnumTestDateOrOpen'),
+  };
+  result = { ok: t.boolean };
+}
+function recursiveParamChecks(date: PrivateDate): void {
+  fetchQuery(GetRecursive, { growing: { value: 1, next: { value: [2] } }, graph: { tag: 0 }, dateOrOpen: date });
+  fetchQuery(GetRecursive, { growing: { value: 1 }, graph: { tag: 0 }, dateOrOpen: { frequency: 'low' } });
+  // @ts-expect-error a plain Date is not a PrivateDate
+  fetchQuery(GetRecursive, { growing: { value: 1 }, graph: { tag: 0 }, dateOrOpen: new Date() });
+  // @ts-expect-error UnknownEnumValue in a union member
+  fetchQuery(GetRecursive, { growing: { value: 1 }, graph: { tag: 0 }, dateOrOpen: { frequency: unknownValue } });
+}
+void recursiveParamChecks;
+
+// ============================================================
+// isKnownEnumValue: narrows a response value so it can be used as a known value
+// ============================================================
+
+const Channel = t.openEnum('email', 'push');
+
+function knownValueChecks(frequency: Frequency, channel: ExtractType<typeof Channel>): void {
+  const labels: Record<'low' | 'high', string> = { low: 'Low', high: 'High' };
+  if (frequency === 'low') {
+    // @ts-expect-error `===` does not remove UnknownEnumValue
+    getMutation(UpdateAlert).run({ frequency });
+  }
+  if (isKnownEnumValue(Frequency, frequency)) {
+    expectTypeOf(frequency).toEqualTypeOf<'low' | 'high'>();
+    getMutation(UpdateAlert).run({ frequency });
+    void labels[frequency];
+  }
+  // @ts-expect-error a value of another enum
+  isKnownEnumValue(Frequency, channel);
+}
+void knownValueChecks;

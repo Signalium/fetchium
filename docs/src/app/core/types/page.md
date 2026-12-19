@@ -175,7 +175,20 @@ switch (alert.frequency) {
 }
 ```
 
-Query and mutation params accept only known values. To do the same in your own types, use `ClosedEnums<T>`.
+Query and mutation params accept only known values. A check such as `alert.frequency === 'low'` does not remove `UnknownEnumValue` from the type. Use `isKnownEnumValue` before you send a value from a response or use it as a key:
+
+```ts
+import { isKnownEnumValue } from 'fetchium';
+
+const Frequency = t.openEnum('low', 'high');
+
+if (isKnownEnumValue(Frequency, alert.frequency)) {
+  // alert.frequency is 'low' | 'high' here
+  updateAlert.run({ frequency: alert.frequency });
+}
+```
+
+For a whole params type, use `ExtractParamsType<T>`.
 
 Use `t.openEnum` for response values that the server can extend, such as statuses or categories. Use `t.enum` for request params, and when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
 

@@ -153,50 +153,6 @@ type UnknownEnumBrand = { readonly __fetchiumUnknownEnum: true };
  */
 export type UnknownEnumValue = string & UnknownEnumBrand;
 
-type Primitive = string | number | boolean | bigint | symbol | null | undefined;
-type AnyFunction = (...args: never[]) => unknown;
-
-// Stops at a type it already visited, so recursive types (entities) do not loop.
-type IsVisited<T, Visited> = Visited extends [infer S, ...infer Rest]
-  ? [T] extends [S]
-    ? [S] extends [T]
-      ? true
-      : IsVisited<T, Rest>
-    : IsVisited<T, Rest>
-  : false;
-
-type HasUnknownEnumIn<T, Visited extends unknown[]> =
-  IsAny<T> extends true
-    ? false
-    : T extends UnknownEnumBrand
-      ? true
-      : T extends Primitive | AnyFunction
-        ? false
-        : IsVisited<T, Visited> extends true
-          ? false
-          : T extends readonly unknown[]
-            ? HasUnknownEnumIn<T[number], [T, ...Visited]>
-            : T extends object
-              ? // Per key, so an `any` property does not absorb its siblings' types.
-                { [K in keyof T]-?: HasUnknownEnumIn<T[K], [T, ...Visited]> }[keyof T]
-              : false;
-
-type HasUnknownEnum<T> = true extends HasUnknownEnumIn<T, []> ? true : false;
-
-type CloseMembers<T> = T extends UnknownEnumBrand
-  ? never
-  : T extends Primitive | AnyFunction
-    ? T
-    : T extends object
-      ? { [K in keyof T]: ClosedEnums<T[K]> }
-      : T;
-
-/**
- * Removes `UnknownEnumValue` from `T` at every depth, so params accept only
- * known enum values. Returns `T` unchanged when it has no open enum.
- */
-export type ClosedEnums<T> = IsAny<T> extends true ? T : HasUnknownEnum<T> extends true ? CloseMembers<T> : T;
-
 // ================================
 // Internal Type Definitions
 // ================================
@@ -359,21 +315,29 @@ export interface APITypes {
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
-export type ExtractType<T> =
+// One implementation for both, so result and params types cannot drift apart.
+type Extract<T, Params extends boolean> =
   IsAny<T> extends true
     ? any
     : T extends TypeDef<infer U>
-      ? ExtractType<U>
+      ? Extract<U, Params>
       : T extends (...args: infer V) => infer Q
-        ? (...args: V) => ExtractType<Q>
+        ? (...args: V) => Extract<Q, Params>
         : T extends UnknownEnumBrand
-          ? T
+          ? Params extends true
+            ? never
+            : T
           : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
             T extends Date
             ? T
             : T extends object
-              ? { [K in keyof T]: ExtractType<T[K]> }
+              ? { [K in keyof T]: Extract<T[K], Params> }
               : T;
+
+export type ExtractType<T> = Extract<T, false>;
+
+/** `ExtractType` for request params: removes `UnknownEnumValue`, so params accept only known enum values. */
+export type ExtractParamsType<T> = Extract<T, true>;
 
 export type TypeDefShape = Record<string, TypeDef> | TypeDef;
 
