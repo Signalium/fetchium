@@ -9,7 +9,7 @@ import {
   RecordDef,
   UnionDef,
 } from './types.js';
-import { CaseInsensitiveSet, getFormatName } from './typeDefs.js';
+import { CaseInsensitiveSet, getFormatName, OpenEnumSet } from './typeDefs.js';
 
 export function typeToString(type: InternalObjectFieldTypeDef): string {
   // Handle case-insensitive enum sets
@@ -21,6 +21,7 @@ export function typeToString(type: InternalObjectFieldTypeDef): string {
   // Handle Set-based constants/enums
   if (type instanceof Set) {
     const values = Array.from(type).map(v => (typeof v === 'string' ? `"${v}"` : String(v)));
+    if (type instanceof OpenEnumSet) values.push('string');
     return values.join(' | ');
   }
 
@@ -75,6 +76,7 @@ export function typeToString(type: InternalObjectFieldTypeDef): string {
         const valStr = typeof val === 'string' ? `"${val}"` : String(val);
         parts.push(valStr);
       }
+      if (unionType.values instanceof OpenEnumSet && (mask & Mask.STRING) === 0) parts.push('string');
     }
 
     // Add complex types from the shape object

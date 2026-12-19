@@ -56,17 +56,18 @@ Only a single object is created - the object definition. Every other type union 
 
 In addition to these basic primitives, there are a number of additional special type validators:
 
-| Definition                          | TypeScript type         | Desc                                                                                                                                                                                              |
-| ----------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t.const(value)`                    | Literal type of `value` | Constant value                                                                                                                                                                                    |
-| `t.enum(...values)`                 | Union of literals       | One of a set of constant values                                                                                                                                                                   |
-| `t.enum.caseInsensitive(...values)` | Union of literals       | Case-insensitive set of values. All values get coerced to the casing in the _definition_. While not _recommended_, this is helpful for legacy APIs which may have inconsistent casing             |
-| `t.typename(value)`                 | Literal string          | Type identifier for object and [Entity](/core/entities) types                                                                                                                                     |
-| `t.variant(value)`                  | Literal string          | Variant tag for object and [Entity](/core/entities) types that share a typename in a union. Validates like `t.const(value)`; see [Unions with Shared Typenames](#unions-with-shared-typenames)    |
-| `t.id`                              | `string \| number`      | Identifier for [Entity](/core/entities) types                                                                                                                                                     |
-| `t.result(type)`                    | `ParseResult<T>`        | Parse result for explicit handling of parse errors                                                                                                                                                |
-| `t.format(name)`                    | Registered format type  | Formatted string or number value, such as `date` or `date-time`. Formatted values are serialized and deserialized via a registered format function, and types are registered in a global registry |
-| `t.entity(EntityClass)`             | Entity class instance   | An instance of the given [Entity](/core/entities) class                                                                                                                                           |
+| Definition                          | TypeScript type                | Desc                                                                                                                                                                                              |
+| ----------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `t.const(value)`                    | Literal type of `value`        | Constant value                                                                                                                                                                                    |
+| `t.enum(...values)`                 | Union of literals              | One of a set of constant values                                                                                                                                                                   |
+| `t.enum.caseInsensitive(...values)` | Union of literals              | Case-insensitive set of values. All values get coerced to the casing in the _definition_. While not _recommended_, this is helpful for legacy APIs which may have inconsistent casing             |
+| `t.openEnum(...values)`             | Literals \| `UnknownEnumValue` | String enum that accepts values added later; see [Open Enums](#open-enums)                                                                                                                        |
+| `t.typename(value)`                 | Literal string                 | Type identifier for object and [Entity](/core/entities) types                                                                                                                                     |
+| `t.variant(value)`                  | Literal string                 | Variant tag for object and [Entity](/core/entities) types that share a typename in a union. Validates like `t.const(value)`; see [Unions with Shared Typenames](#unions-with-shared-typenames)    |
+| `t.id`                              | `string \| number`             | Identifier for [Entity](/core/entities) types                                                                                                                                                     |
+| `t.result(type)`                    | `ParseResult<T>`               | Parse result for explicit handling of parse errors                                                                                                                                                |
+| `t.format(name)`                    | Registered format type         | Formatted string or number value, such as `date` or `date-time`. Formatted values are serialized and deserialized via a registered format function, and types are registered in a global registry |
+| `t.entity(EntityClass)`             | Entity class instance          | An instance of the given [Entity](/core/entities) class                                                                                                                                           |
 
 ## Designed for Evolving APIs
 
@@ -146,6 +147,50 @@ While these types of failures are typically expected, you may still want to know
 
 Failures can be captured by passing in a custom `log` object when creating the QueryClient. These failures are captured via `log.warn`, which has the same type signature as `console.warn`.
 {% /callout %}
+
+### Open Enums
+
+`t.enum` throws on a value that it does not list. If the server adds a value, apps that are already released break. For response enums that can get new values, use `t.openEnum`:
+
+```ts
+const Frequency = t.openEnum('low', 'high');
+
+class Alert extends Entity {
+  __typename = t.typename('Alert');
+  id = t.id;
+  frequency = Frequency;
+}
+```
+
+An unknown string such as `'standard'` is returned unchanged and logged with `log.warn`. A value of the wrong type (such as `42`) fails as in `t.enum`: it throws for a required field and becomes `undefined` for an optional one.
+
+The field type is `'low' | 'high' | UnknownEnumValue`. Editors suggest the known values, and a `switch` on the field needs a `default` branch for new values:
+
+```ts
+switch (alert.frequency) {
+  case 'low':
+    return 'Low';
+  case 'high':
+    return 'High';
+  default:
+    return alert.frequency;
+}
+```
+
+Query and mutation params accept only known values. A check such as `alert.frequency === 'low'` does not remove `UnknownEnumValue` from the type. Use `isKnownEnumValue` before you send a value from a response or use it as a key:
+
+```ts
+import { isKnownEnumValue } from 'fetchium';
+
+if (isKnownEnumValue(Frequency, alert.frequency)) {
+  // alert.frequency is 'low' | 'high' here
+  updateAlert.run({ frequency: alert.frequency });
+}
+```
+
+To type params in your own code, use `ExtractParamsType<T['params']>`.
+
+Use `t.openEnum` for response values that the server can extend, such as statuses or categories. Use `t.enum` for request params, and when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
 
 ### Parse Results
 

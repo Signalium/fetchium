@@ -40,7 +40,7 @@ import {
   extractParamsForKey,
 } from './query-types.js';
 import { SyncQueryStore, MemoryPersistentStore } from './stores/sync.js';
-import type { ExtractType } from './types.js';
+import type { ExtractParamsType, ExtractType } from './types.js';
 import type { HasRequiredKeys, Optionalize, Signalize } from './type-utils.js';
 import { OptimisticLayers } from './optimistic.js';
 
@@ -491,9 +491,9 @@ export class QueryClient {
    */
   peek<T extends Query>(
     QueryClass: new () => T,
-    ...args: HasRequiredKeys<ExtractType<T['params']>> extends true
-      ? [params: Optionalize<Signalize<ExtractType<T['params']>>>]
-      : [params?: Optionalize<Signalize<ExtractType<T['params']>>> | undefined]
+    ...args: HasRequiredKeys<ExtractParamsType<T['params']>> extends true
+      ? [params: Optionalize<Signalize<ExtractParamsType<T['params']>>>]
+      : [params?: Optionalize<Signalize<ExtractParamsType<T['params']>>> | undefined]
   ): QueryPeekResult<T> | undefined {
     if (this.destroyed) return undefined;
     const params = args[0];
@@ -608,7 +608,7 @@ export class QueryClient {
    */
   prefetch<T extends Query>(
     QueryClass: new () => T,
-    params?: Optionalize<Signalize<ExtractType<T['params']>>>,
+    params?: Optionalize<Signalize<ExtractParamsType<T['params']>>>,
     options?: PrefetchOptions,
   ): () => void {
     const def = QueryDefinition.for(QueryClass);
