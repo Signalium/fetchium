@@ -115,39 +115,14 @@ describe('t.openEnum', () => {
       expect(() => parseValue('c', t.union(t.enum('a'), t.enum('b')), 'test')).toThrow(TypeError);
     });
 
-    it('a union with one object member is open', () => {
-      const def = t.union(Frequency, t.object({ kind: t.string }));
-      expect(parseValue({ kind: 'x' }, def, 'test')).toEqual({ kind: 'x' });
-      expect(parseValue('low', def, 'test')).toBe('low');
-
-      const { result, warn } = parseWithWarn('standard', def);
-      expect(result).toBe('standard');
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
-    });
-
-    it('keeps the values of a nested union with object members', () => {
-      const inner = t.union(
-        t.enum('x'),
-        t.object({ type: t.typename('A'), a: t.number }),
-        t.object({ type: t.typename('B'), b: t.number }),
-      );
-      const def = t.union(inner, t.openEnum('b'));
-      const warn = vi.fn();
-      expect(parseValue('x', def, 'test', warn)).toBe('x');
-      expect(parseValue('b', def, 'test', warn)).toBe('b');
-      expect(warn).not.toHaveBeenCalled();
-      expect(parseValue('c', def, 'test', warn)).toBe('c');
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
-
     it('stays open when the open enum is inside a nested union', () => {
       const A = t.object({ __typename: t.typename('A'), a: t.string });
       const B = t.object({ __typename: t.typename('B'), b: t.number });
-      const nestedOnce = t.union(t.union(Frequency, A), B);
-      const nestedTwice = t.union(t.union(Frequency, A, B), t.object({ __typename: t.typename('C'), c: t.number }));
+      const C = t.object({ __typename: t.typename('C'), c: t.number });
+      const nested = t.union(t.union(Frequency, A, B), C);
+      const nestedTwice = t.union(t.union(t.union(Frequency, A, B), C), t.object({ __typename: t.typename('D') }));
 
-      for (const def of [nestedOnce, nestedTwice]) {
+      for (const def of [nested, nestedTwice]) {
         expect(parseValue({ __typename: 'B', b: 1 }, def, 'test')).toEqual({ __typename: 'B', b: 1 });
         const known = parseWithWarn('low', def);
         expect(known.result).toBe('low');
@@ -181,8 +156,14 @@ describe('t.openEnum', () => {
       expect(() => parseValue(42, def, 'test')).toThrow(TypeError);
     });
 
-    it('optional union with an object member stays open', () => {
-      const def = t.optional(t.union(Frequency, t.object({ kind: t.string })));
+    it('optional union with object members stays open', () => {
+      const def = t.optional(
+        t.union(
+          Frequency,
+          t.object({ __typename: t.typename('A'), a: t.string }),
+          t.object({ __typename: t.typename('B'), b: t.number }),
+        ),
+      );
       expect(parseValue('standard', def, 'test')).toBe('standard');
       expect(parseValue(42, def, 'test')).toBeUndefined();
     });

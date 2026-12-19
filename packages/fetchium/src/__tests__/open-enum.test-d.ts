@@ -239,6 +239,14 @@ class User extends Entity {
 }
 expectTypeOf<ClosedEnums<User>>().toEqualTypeOf<User>();
 expectTypeOf<ClosedEnums<unknown>>().toEqualTypeOf<unknown>();
+// An `any` inside a type is not an open enum.
+class RichDate extends Date {
+  private token = 1;
+  metadata: any;
+}
+expectTypeOf<ClosedEnums<RichDate>>().toEqualTypeOf<RichDate>();
+expectTypeOf<ClosedEnums<{ date: RichDate; extra: any }>>().toEqualTypeOf<{ date: RichDate; extra: any }>();
+expectTypeOf<ClosedEnums<{ extra: any; f: 'x' | UnknownEnumValue }>>().toEqualTypeOf<{ extra: any; f: 'x' }>();
 expectTypeOf<ClosedEnums<never>>().toEqualTypeOf<never>();
 
 // Params without open enums keep their exact type.

@@ -165,17 +165,21 @@ type IsVisited<T, Visited> = Visited extends [infer S, ...infer Rest]
     : IsVisited<T, Rest>
   : false;
 
-type HasUnknownEnumIn<T, Visited extends unknown[]> = T extends UnknownEnumBrand
-  ? true
-  : T extends Primitive | AnyFunction
+type HasUnknownEnumIn<T, Visited extends unknown[]> =
+  IsAny<T> extends true
     ? false
-    : IsVisited<T, Visited> extends true
-      ? false
-      : T extends readonly unknown[]
-        ? HasUnknownEnumIn<T[number], [T, ...Visited]>
-        : T extends object
-          ? HasUnknownEnumIn<T[keyof T], [T, ...Visited]>
-          : false;
+    : T extends UnknownEnumBrand
+      ? true
+      : T extends Primitive | AnyFunction
+        ? false
+        : IsVisited<T, Visited> extends true
+          ? false
+          : T extends readonly unknown[]
+            ? HasUnknownEnumIn<T[number], [T, ...Visited]>
+            : T extends object
+              ? // Per key, so an `any` property does not absorb its siblings' types.
+                { [K in keyof T]-?: HasUnknownEnumIn<T[K], [T, ...Visited]> }[keyof T]
+              : false;
 
 type HasUnknownEnum<T> = true extends HasUnknownEnumIn<T, []> ? true : false;
 

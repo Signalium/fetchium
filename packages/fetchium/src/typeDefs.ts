@@ -762,11 +762,7 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
   }
 
   if (defCount === 1) {
-    const def = ValidatorDef.cloneWith(firstDef as ValidatorDef<any>, mask);
-    if (values instanceof OpenEnumSet) {
-      def.values = def.values === undefined ? values : new OpenEnumSet([...def.values, ...values]);
-    }
-    return def as unknown as R;
+    return ValidatorDef.cloneWith(firstDef as ValidatorDef<any>, mask) as unknown as R;
   }
 
   const finalMask = mask | defMask | Mask.UNION;
