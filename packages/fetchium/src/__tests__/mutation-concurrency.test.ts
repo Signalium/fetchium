@@ -37,13 +37,12 @@ class CreateItem extends RESTMutation {
   readonly body = { id: this.params.id };
 }
 
-// `concurrency` is cast in until the option exists on the config type.
 class SerialRetitle extends RESTMutation {
   readonly path = '/retitle';
   readonly params = { id: t.id, title: t.string };
   readonly body = { id: this.params.id, title: this.params.title };
   readonly optimisticUpdates = true;
-  readonly config = { retry: false as const, concurrency: 'serial' as const } as { retry: false };
+  readonly config = { retry: false as const, concurrency: 'serial' as const };
   readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
 }
 
@@ -51,7 +50,7 @@ class ParallelRetitle extends RESTMutation {
   readonly path = '/retitle';
   readonly params = { id: t.id, title: t.string };
   readonly body = { id: this.params.id, title: this.params.title };
-  readonly config = { retry: false as const, concurrency: 'parallel' as const } as { retry: false };
+  readonly config = { retry: false as const, concurrency: 'parallel' as const };
   readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
 }
 
@@ -60,7 +59,7 @@ class RejectRetitle extends RESTMutation {
   readonly params = { id: t.id, title: t.string };
   readonly body = { id: this.params.id, title: this.params.title };
   readonly optimisticUpdates = true;
-  readonly config = { retry: false as const, concurrency: 'reject' as const } as { retry: false };
+  readonly config = { retry: false as const, concurrency: 'reject' as const };
   readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
 }
 

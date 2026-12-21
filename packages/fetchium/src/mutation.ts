@@ -17,6 +17,8 @@ import type { QueryAdapter, QueryAdapterClass } from './QueryAdapter.js';
 
 export interface MutationConfigOptions {
   retry?: RetryConfig | number | false;
+  /** Defaults to `'parallel'` with `optimisticUpdates`, else `'reject'`. */
+  concurrency?: 'reject' | 'parallel' | 'serial';
 }
 
 export interface MutationDefinition<Request, Response> {
