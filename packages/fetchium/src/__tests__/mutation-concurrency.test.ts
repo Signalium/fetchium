@@ -259,6 +259,49 @@ describe('Mutation concurrency', () => {
   });
 
   describe('concurrency: serial', () => {
+    it('starts each queued call after the one before it, not after the first', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 }, { delay: 10 });
+      mockFetch.post('/items', { id: 2 }, { delay: 30 });
+      mockFetch.post('/items', { id: 3 });
+
+      class SerialCreate extends CreateItem {
+        readonly config = { concurrency: 'serial' as const };
+      }
+
+      await testWithClient(client, async () => {
+        const items = getMutation(SerialCreate);
+        const a = items.run({ id: 'p1' });
+        const b = items.run({ id: 'p2' });
+        const c = items.run({ id: 'p3' });
+        await a;
+        await sleep(10);
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+        await expect(Promise.all([b, c])).resolves.toEqual([{ id: 2 }, { id: 3 }]);
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }]);
+      });
+    });
+
+    it("starts a queued call in getMutation's scope, not the scope left after the wait", async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 }, { delay: 10 });
+      mockFetch.post('/items', { id: 2 });
+
+      class SerialScoped extends CreateItem {
+        readonly config = { concurrency: 'serial' as const };
+        getBody() {
+          return { sameClient: getContext(QueryClientContext) === client };
+        }
+      }
+
+      const items = withContexts([[QueryClientContext, client]], () => getMutation(SerialScoped));
+      const a = items.run({ id: 'p1' });
+      const b = items.run({ id: 'p2' });
+      await expect(a).resolves.toEqual({ id: 1 });
+      await expect(b).resolves.toEqual({ id: 2 });
+      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }, { sameClient: true }]);
+    });
+
     it('sends calls in call order, handing off after a failure, with pending held across the handoff', async () => {
       const { client, mockFetch } = getClient();
       mockFetch.get('/post', { post });
