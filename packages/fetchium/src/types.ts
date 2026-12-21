@@ -141,6 +141,19 @@ export interface CaseInsensitiveEnumSet<T extends string | boolean | number> ext
 export type TypeDef<T = unknown> = T & { readonly __fetchiumTypeDef: T };
 
 // ================================
+// Open Enums
+// ================================
+
+// A string brand, as in `TypeDef`, so declaration emit in downstream packages does not fail.
+type UnknownEnumBrand = { readonly __fetchiumUnknownEnum: true };
+
+/**
+ * A `t.openEnum` value that is not in its list, such as a value the server
+ * added later.
+ */
+export type UnknownEnumValue = string & UnknownEnumBrand;
+
+// ================================
 // Internal Type Definitions
 // ================================
 
@@ -255,6 +268,7 @@ export interface APITypes {
     <T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
     caseInsensitive<T extends readonly (string | boolean | number)[]>(...values: T): TypeDef<T[number]>;
   };
+  openEnum: <T extends readonly string[]>(...values: T) => TypeDef<T[number] | UnknownEnumValue>;
 
   id: TypeDef<string | number>;
   string: TypeDef<string>;
@@ -301,19 +315,29 @@ export interface APITypes {
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
-export type ExtractType<T> =
+// One implementation for both, so result and params types cannot drift apart.
+type ExtractImpl<T, Params extends boolean> =
   IsAny<T> extends true
     ? any
     : T extends TypeDef<infer U>
-      ? ExtractType<U>
+      ? ExtractImpl<U, Params>
       : T extends (...args: infer V) => infer Q
-        ? (...args: V) => ExtractType<Q>
-        : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
-          T extends Date
-          ? T
-          : T extends object
-            ? { [K in keyof T]: ExtractType<T[K]> }
-            : T;
+        ? (...args: V) => ExtractImpl<Q, Params>
+        : T extends UnknownEnumBrand
+          ? Params extends true
+            ? never
+            : T
+          : // Mapping over Date's overloaded methods yields a structural type not assignable to Date.
+            T extends Date
+            ? T
+            : T extends object
+              ? { [K in keyof T]: ExtractImpl<T[K], Params> }
+              : T;
+
+export type ExtractType<T> = ExtractImpl<T, false>;
+
+/** `ExtractType` for request params: removes `UnknownEnumValue`, so params accept only known enum values. */
+export type ExtractParamsType<T> = ExtractImpl<T, true>;
 
 export type TypeDefShape = Record<string, TypeDef> | TypeDef;
 

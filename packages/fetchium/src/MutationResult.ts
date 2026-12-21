@@ -111,7 +111,12 @@ export class MutationResultImpl<Request, Result> {
     }
 
     const warn = this.queryClient.getContext().log?.warn ?? (() => {});
-    return parseMutationResponse<Result>(response, responseShape as ComplexTypeDef, warn);
+    return parseMutationResponse<Result>(
+      response,
+      responseShape as ComplexTypeDef,
+      warn,
+      this.queryClient.openEnumWarnings,
+    );
   }
 
   // ======================================================

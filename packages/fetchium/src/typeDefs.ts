@@ -13,6 +13,7 @@ import {
   LiveValueOptions,
   Mask,
   ObjectDef,
+  UnknownEnumValue,
   RECORD_KEY,
   TypeDef,
   UnionDef,
@@ -39,6 +40,50 @@ if (IS_DEV) {
     return true;
   };
 
+  const enumIsOpen = (def: unknown): boolean | undefined => {
+    if (def instanceof Set) return def instanceof OpenEnumSet;
+    if (def instanceof ValidatorDef && def.values !== undefined) return def.values instanceof OpenEnumSet;
+    return undefined;
+  };
+
+  const isFieldMap = (shape: unknown): shape is Record<string | symbol, unknown> =>
+    typeof shape === 'object' && shape !== null && !(shape instanceof Set) && !(shape instanceof ValidatorDef);
+
+  // Walks both definitions together and compares only whether each enum is open,
+  // so closed enums with different values stay compatible.
+  const enumOpennessDiffers = (a: unknown, b: unknown, visited: Map<object, Set<object>>): boolean => {
+    if (a === b) return false;
+    const aOpen = enumIsOpen(a);
+    const bOpen = enumIsOpen(b);
+    if (aOpen !== undefined && bOpen !== undefined && aOpen !== bOpen) return true;
+    if (a instanceof VariantGroup && b instanceof VariantGroup) return childOpennessDiffers(a.defs, b.defs, visited);
+    if (!(a instanceof ValidatorDef) || !(b instanceof ValidatorDef)) return false;
+    // Track pairs: one def can be compared with several others, and entities can reference themselves.
+    let seen = visited.get(a);
+    if (seen === undefined) visited.set(a, (seen = new Set()));
+    if (seen.has(b)) return false;
+    seen.add(b);
+    const aLiveValue = a._liveConfig?.valueType;
+    const bLiveValue = b._liveConfig?.valueType;
+    if (aLiveValue !== undefined && bLiveValue !== undefined && enumOpennessDiffers(aLiveValue, bLiveValue, visited)) {
+      return true;
+    }
+    if (isFieldMap(a.shape) && isFieldMap(b.shape)) return childOpennessDiffers(a.shape, b.shape, visited);
+    return enumOpennessDiffers(a.shape, b.shape, visited);
+  };
+
+  // A union keeps its array and record members under symbol keys, which `Object.keys` skips.
+  const childOpennessDiffers = (
+    a: Record<string | symbol, unknown>,
+    b: Record<string | symbol, unknown>,
+    visited: Map<object, Set<object>>,
+  ): boolean => {
+    for (const key of Reflect.ownKeys(a)) {
+      if (key in b && enumOpennessDiffers(a[key], b[key], visited)) return true;
+    }
+    return false;
+  };
+
   const fieldTypesCompatible = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
     if (typeof a !== typeof b) return false;
@@ -55,6 +100,9 @@ if (IS_DEV) {
     if (typeof a === 'string') return a === b;
 
     if (a instanceof Set && b instanceof Set) {
+      const aIsOpen = a instanceof OpenEnumSet;
+      const bIsOpen = b instanceof OpenEnumSet;
+      if (aIsOpen !== bIsOpen) return false;
       return setsEqual(a, b);
     }
 
@@ -79,6 +127,7 @@ if (IS_DEV) {
       const aFormat = aMask >> SHIFT;
       const bFormat = bMask >> SHIFT;
       if (aFormat !== 0 && bFormat !== 0 && aFormat !== bFormat) return false;
+      if (enumOpennessDiffers(a, b, new Map())) return false;
 
       if (a.shape === b.shape) return true;
 
@@ -160,7 +209,7 @@ function mergeObjectShapes(
         const fieldDef = shape?.[key];
         if (fieldDef === undefined) continue;
         variantPresent++;
-        if (!(fieldDef instanceof Set)) allSets = false;
+        if (!(fieldDef instanceof Set) || fieldDef instanceof OpenEnumSet) allSets = false;
       }
 
       if (allSets && variantPresent > 0) {
@@ -402,6 +451,23 @@ const CASE_INSENSITIVE_SET_SEED = 0x43494553;
 
 registerCustomHash(CaseInsensitiveSet, set => {
   let sum = CASE_INSENSITIVE_SET_SEED;
+  for (const value of set) {
+    sum += hashValue(value);
+  }
+  return sum >>> 0;
+});
+
+// -----------------------------------------------------------------------------
+// Open Enum Set
+// -----------------------------------------------------------------------------
+
+/** Values of a `t.openEnum`. Parsing keeps unknown strings and warns. */
+export class OpenEnumSet extends Set<string | boolean | number> {}
+
+const OPEN_ENUM_SET_SEED = 0x4f50454e;
+
+registerCustomHash(OpenEnumSet, set => {
+  let sum = OPEN_ENUM_SET_SEED;
   for (const value of set) {
     sum += hashValue(value);
   }
@@ -664,6 +730,22 @@ function addDefToUnion(
   return unionTypenameField;
 }
 
+function mergeUnionValues(
+  values: Set<string | boolean | number> | undefined,
+  added: Set<string | boolean | number>,
+): Set<string | boolean | number> {
+  if (values === undefined) {
+    return added instanceof OpenEnumSet ? new OpenEnumSet(added) : new Set(added);
+  }
+  if (added instanceof OpenEnumSet && !(values instanceof OpenEnumSet)) {
+    values = new OpenEnumSet(values);
+  }
+  for (const val of added) {
+    values.add(val);
+  }
+  return values;
+}
+
 function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<ExtractType<T[number]>> {
   type R = TypeDef<ExtractType<T[number]>>;
   const internalTypes = types as unknown as readonly InternalTypeDef[];
@@ -683,19 +765,18 @@ function defineUnion<T extends readonly TypeDef[]>(...types: T): TypeDef<Extract
     }
 
     if (type instanceof Set) {
-      if (values === undefined) {
-        values = new Set(type);
-      } else {
-        for (const val of type) {
-          values.add(val);
-        }
-      }
-
+      values = mergeUnionValues(values, type);
       continue;
     }
 
     defCount++;
     defMask |= type.mask;
+
+    // Keep the open enum values of a nested union.
+    const nestedValues = (type as ValidatorDef<any>).values;
+    if (nestedValues instanceof OpenEnumSet) {
+      values = mergeUnionValues(values, nestedValues);
+    }
 
     if (defCount === 1) {
       firstDef = type;
@@ -790,6 +871,24 @@ const defineEnum = (<T extends readonly (string | boolean | number)[]>(...values
 ): TypeDef<T[number]> => {
   return new CaseInsensitiveSet(values as unknown as T[number][]) as unknown as TypeDef<T[number]>;
 };
+
+const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[number] | UnknownEnumValue> => {
+  return new OpenEnumSet(values) as unknown as TypeDef<T[number] | UnknownEnumValue>;
+};
+
+/**
+ * Whether `value` is one of the values listed in the `t.openEnum` definition
+ * `def`. Narrows out `UnknownEnumValue`, which `===` and `switch` cannot do.
+ * Pass the `t.openEnum(...)` definition itself, not a union or `t.optional(...)`.
+ */
+export function isKnownEnumValue<T extends string>(
+  def: TypeDef<T>,
+  // NoInfer: T comes from `def` only, so a value of another enum is a type error.
+  value: NoInfer<T>,
+): value is Exclude<T, UnknownEnumValue> {
+  const values = def as unknown;
+  return values instanceof Set && values.has(value);
+}
 
 // -----------------------------------------------------------------------------
 // Formatted Values
@@ -1133,6 +1232,7 @@ export const t: APITypes = {
   variant: defineVariant,
   const: defineConst,
   enum: defineEnum,
+  openEnum: defineOpenEnum,
   id: (Mask.ID | Mask.STRING | Mask.NUMBER) as unknown as TypeDef<string | number>,
   string: Mask.STRING as unknown as TypeDef<string>,
   number: Mask.NUMBER as unknown as TypeDef<number>,

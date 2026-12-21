@@ -12,6 +12,7 @@ import {
   CaseInsensitiveSet,
   FormattedValue,
   FORMAT_MASK_SHIFT,
+  OpenEnumSet,
   ValidatorDef,
   VariantGroup,
   VariantSet,
@@ -65,6 +66,7 @@ export type TrustMemo = Map<EntityInstance, Map<ValidatorDef<unknown>, boolean |
 
 export class ParseContext {
   queryClient: QueryClient | undefined = undefined;
+  openEnumWarnings: WeakSet<object> | undefined = undefined;
   preloadedEntities: PreloadedEntityMap | undefined = undefined;
   warn: WarnFn = noopWarn;
   /** When true, missing optional fields on existing entities are set to
@@ -88,6 +90,7 @@ export class ParseContext {
     isPartialEvent: boolean = false,
   ): void {
     this.queryClient = queryClient;
+    this.openEnumWarnings = queryClient?.openEnumWarnings;
     this.preloadedEntities = preloadedEntities;
     this.warn = warn;
     this.isPartialEvent = isPartialEvent;
@@ -135,9 +138,11 @@ export function parseMutationResponse<T>(
   value: unknown,
   typeDef: TypeDef | ComplexTypeDef,
   warn: WarnFn,
+  openEnumWarnings?: WeakSet<object>,
 ): ParsedMutationResponse<T> {
   const ctx = new ParseContext();
   ctx.reset(undefined, undefined, warn);
+  ctx.openEnumWarnings = openEnumWarnings;
   ctx.eagerFormats = true;
   ctx.parsedFields = new WeakMap();
   const parsed = parseEntities(value, typeDef, ctx);
@@ -258,6 +263,13 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
     return canonical;
   }
 
+  if (def instanceof OpenEnumSet) {
+    if (def.has(value as string)) return value;
+    if (typeof value !== 'string') throw typeError(path, def as any, value);
+    warnUnknownEnumValue(ctx, def, value, path);
+    return value;
+  }
+
   if (def instanceof Set) {
     if (!def.has(value as string | boolean | number)) throw typeError(path, def as any, value);
     return value;
@@ -316,8 +328,13 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
   }
 
   const valueType = typeMaskOf(value);
+  const values = def.values;
 
-  if ((propMask & valueType) === 0 && !def.values?.has(value as string | boolean | number)) {
+  if ((propMask & valueType) === 0 && !values?.has(value as string | boolean | number)) {
+    if (values instanceof OpenEnumSet && typeof value === 'string') {
+      warnUnknownEnumValue(ctx, def, value, path);
+      return value;
+    }
     if ((propMask & Mask.UNDEFINED) !== 0) {
       ctx.warn('Invalid value for optional type, defaulting to undefined', {
         value,
@@ -368,6 +385,19 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
   }
 
   return parseObjectData(value as Record<string, unknown>, def as ObjectDef | EntityDef, ctx, path);
+}
+
+function warnUnknownEnumValue(ctx: ParseContext, def: InternalObjectFieldTypeDef, value: string, path: string): void {
+  const warned = ctx.openEnumWarnings;
+  if (warned !== undefined) {
+    if (warned.has(def as object)) return;
+    warned.add(def as object);
+  }
+  ctx.warn('Unknown open enum value, returning it unchanged', {
+    value,
+    path,
+    expected: typeToString(def),
+  });
 }
 
 // ======================================================
@@ -692,7 +722,9 @@ function valueSatisfiesDef(value: unknown, fieldDef: unknown, queryClient: Query
   // Literals: the parser fills a missing literal in, and rejects any other value.
   if (fieldDef instanceof VariantSet) return value === fieldDef.value;
   if (typeof fieldDef === 'string') return value === fieldDef;
-  if (fieldDef instanceof Set) return fieldDef.has(value as never);
+  if (fieldDef instanceof Set) {
+    return fieldDef.has(value as never) || (fieldDef instanceof OpenEnumSet && typeof value === 'string');
+  }
 
   if (typeof fieldDef === 'number') {
     if (value === undefined) return allowsMissing(fieldDef);
@@ -710,7 +742,9 @@ function valueSatisfiesDef(value: unknown, fieldDef: unknown, queryClient: Query
   if ((mask & Mask.PARSE_RESULT) !== 0) return typeof value === 'object' && 'success' in (value as object);
   if (typeof value !== 'object') {
     if ((mask & Mask.HAS_FORMAT) !== 0 && (mask & maskOf(value)) !== 0) return false;
-    return (mask & maskOf(value)) !== 0 || fieldDef.values?.has(value as never) === true;
+    const values = fieldDef.values;
+    if ((mask & maskOf(value)) !== 0 || values?.has(value as never) === true) return true;
+    return values instanceof OpenEnumSet && typeof value === 'string';
   }
   if (value instanceof FormattedValue) return (mask & Mask.HAS_FORMAT) !== 0;
 
