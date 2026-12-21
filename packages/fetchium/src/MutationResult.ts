@@ -25,7 +25,7 @@ export class MutationResultImpl<Request, Result> {
   private _lastStarted = 0;
   private _drain: Drain<Result> | undefined;
   private _feed!: (outcome: Promise<Result>) => unknown;
-  private _inScope!: (request: Request) => Promise<Result>;
+  private _start!: (request: Request, id: number, drain: Drain<Result>, own: Resolvers<Result>) => unknown;
 
   readonly task: ReactiveTask<Result, [Request]>;
 
@@ -47,13 +47,47 @@ export class MutationResultImpl<Request, Result> {
     // The shared task only mirrors the busy interval; each `run()` settles with its own call.
     const shared = task((outcome: Promise<Result>) => outcome, { desc: `Mutation(${this.def.id})` });
     this._feed = shared.run;
-    // A task runs in the scope it was created in, so requests see getMutation's contexts, not the caller's.
-    const scoped = task((start: () => Promise<Result>) => start());
-    this._inScope = request => {
-      let own!: Promise<Result>;
-      scoped.run(() => (own = this.execute(request)));
-      return own;
-    };
+    // Created here, not per call, so every call runs in getMutation's scope.
+    this._start = task(
+      async (request: Request, id: number, drain: Drain<Result>, own: Resolvers<Result>) => {
+        let outcome: Outcome<Result>;
+        try {
+          if (!this.def.optimisticUpdates) {
+            const response = await this.executeWithRetry(request);
+
+            const parsed = this.validateResponse(response);
+
+            this.processEffects(request, parsed.value, parsed.rawValues);
+
+            outcome = { ok: true, value: parsed.value };
+          } else {
+            // `run()` can be called from a reactive function that read these entities, which
+            // must not be written during that synchronous run.
+            await undefined;
+            const layers = this.queryClient.optimisticLayers;
+            const owner = {};
+            const undos = this.applyOptimisticEffects(owner, request);
+            let parsed: ParsedMutationResponse<Result>;
+            try {
+              parsed = this.validateResponse(await this.executeWithRetry(request));
+            } catch (e) {
+              layers.rollback(owner, undos);
+              throw e;
+            }
+            try {
+              this.processEffects(request, parsed.value, parsed.rawValues, owner);
+            } finally {
+              layers.release(owner, undos);
+            }
+            outcome = { ok: true, value: parsed.value };
+          }
+        } catch (error) {
+          outcome = { ok: false, error };
+        }
+        this.finish(id, drain, own, outcome);
+      },
+      { desc: `Mutation(${this.def.id})` },
+    ).run;
     const result = shared as unknown as ReactiveTask<Result, [Request]>;
     result.run = (request: Request) => this.run(request);
     return result;
@@ -68,63 +102,33 @@ export class MutationResultImpl<Request, Result> {
 
     const id = ++this._lastStarted;
     if (this._active++ === 0) {
-      this._feed(new Promise<Result>((resolve, reject) => (this._drain = { resolve, reject })));
+      let resolve!: (value: Result) => void, reject!: (error: unknown) => void;
+      const promise = new Promise<Result>((res, rej) => ((resolve = res), (reject = rej)));
+      this._drain = { promise, resolve, reject };
+      this._feed(promise);
     }
-    const drain = this._drain!;
-
-    const call = task(
-      async () => {
-        try {
-          const value = await this._inScope(request);
-          if (id === this._lastStarted) drain.outcome = { ok: true, value };
-          return value;
-        } catch (error) {
-          if (id === this._lastStarted) drain.outcome = { ok: false, error };
-          throw error;
-        } finally {
-          if (--this._active === 0) {
-            this._drain = undefined;
-            const outcome = drain.outcome!;
-            if (outcome.ok) drain.resolve(outcome.value);
-            else drain.reject(outcome.error);
-          }
-        }
-      },
-      { desc: `Mutation(${this.def.id})` },
-    );
-    return call.run();
+    const own = ReactivePromise.withResolvers<Result>();
+    this._start(request, id, this._drain!, own);
+    return own.promise;
   }
 
-  private async execute(request: Request): Promise<Result> {
-    if (!this.def.optimisticUpdates) {
-      const response = await this.executeWithRetry(request);
-
-      const parsed = this.validateResponse(response);
-
-      this.processEffects(request, parsed.value, parsed.rawValues);
-
-      return parsed.value;
+  private finish(id: number, drain: Drain<Result>, own: Resolvers<Result>, outcome: Outcome<Result>): void {
+    if (id === this._lastStarted) drain.outcome = outcome;
+    if (--this._active > 0) {
+      if (outcome.ok) own.resolve(outcome.value);
+      else own.reject(outcome.error);
+      return;
     }
-
-    // `run()` can be called from a reactive function that read these entities, which
-    // must not be written during that synchronous run.
-    await undefined;
-    const layers = this.queryClient.optimisticLayers;
-    const owner = {};
-    const undos = this.applyOptimisticEffects(owner, request);
-    let parsed: ParsedMutationResponse<Result>;
-    try {
-      parsed = this.validateResponse(await this.executeWithRetry(request));
-    } catch (e) {
-      layers.rollback(owner, undos);
-      throw e;
-    }
-    try {
-      this.processEffects(request, parsed.value, parsed.rawValues, owner);
-    } finally {
-      layers.release(owner, undos);
-    }
-    return parsed.value;
+    this._drain = undefined;
+    const last = drain.outcome!;
+    if (last.ok) drain.resolve(last.value);
+    else drain.reject(last.error);
+    const settle = () => {
+      if (outcome.ok) return outcome.value;
+      throw outcome.error;
+    };
+    // After the shared task settles, so `await run(); task.value` reads this interval.
+    own.resolve(drain.promise.then(settle, settle));
   }
 
   private applyOptimisticEffects(owner: object, request: Request): OptimisticUndo[] {
@@ -241,11 +245,19 @@ export class MutationResultImpl<Request, Result> {
   }
 }
 
+type Outcome<Result> = { ok: true; value: Result } | { ok: false; error: unknown };
+
+interface Resolvers<Result> {
+  resolve: (value: Result | PromiseLike<Result>) => void;
+  reject: (error: unknown) => void;
+}
+
 interface Drain<Result> {
+  promise: Promise<Result>;
   resolve: (value: Result) => void;
   reject: (error: unknown) => void;
   // Outcome of the latest-started call; the shared task settles to it at zero.
-  outcome?: { ok: true; value: Result } | { ok: false; error: unknown };
+  outcome?: Outcome<Result>;
 }
 
 function resolveTypename(entityRef: EntityClassOrTypename): string | undefined {

@@ -70,20 +70,24 @@ describe('Mutation concurrency', () => {
       });
     });
 
-    it('runs the request in the scope getMutation was called in, not the caller scope', async () => {
-      const { client, mockFetch } = getClient();
-      mockFetch.post('/items', { id: 1 });
+    it.each([false, true])(
+      "runs the request in getMutation's scope, not the caller's (optimistic: %s)",
+      async optimistic => {
+        const { client, mockFetch } = getClient();
+        mockFetch.post('/items', { id: 1 });
 
-      class ScopedCreate extends CreateItem {
-        getBody() {
-          return { sameClient: getContext(QueryClientContext) === client };
+        class ScopedCreate extends CreateItem {
+          readonly optimisticUpdates = optimistic;
+          getBody() {
+            return { sameClient: getContext(QueryClientContext) === client };
+          }
         }
-      }
 
-      const items = withContexts([[QueryClientContext, client]], () => getMutation(ScopedCreate));
-      await expect(items.run({ id: 'p1' })).resolves.toEqual({ id: 1 });
-      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }]);
-    });
+        const items = withContexts([[QueryClientContext, client]], () => getMutation(ScopedCreate));
+        await expect(items.run({ id: 'p1' })).resolves.toEqual({ id: 1 });
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }]);
+      },
+    );
 
     it('accepts a new call after a failed one instead of leaving the guard stuck', async () => {
       const { client, mockFetch } = getClient();
