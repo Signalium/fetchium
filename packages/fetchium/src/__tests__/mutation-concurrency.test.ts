@@ -282,26 +282,6 @@ describe('Mutation concurrency', () => {
       });
     });
 
-    it("starts a queued call in getMutation's scope, not the scope left after the wait", async () => {
-      const { client, mockFetch } = getClient();
-      mockFetch.post('/items', { id: 1 }, { delay: 10 });
-      mockFetch.post('/items', { id: 2 });
-
-      class SerialScoped extends CreateItem {
-        readonly config = { concurrency: 'serial' as const };
-        getBody() {
-          return { sameClient: getContext(QueryClientContext) === client };
-        }
-      }
-
-      const items = withContexts([[QueryClientContext, client]], () => getMutation(SerialScoped));
-      const a = items.run({ id: 'p1' });
-      const b = items.run({ id: 'p2' });
-      await expect(a).resolves.toEqual({ id: 1 });
-      await expect(b).resolves.toEqual({ id: 2 });
-      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }, { sameClient: true }]);
-    });
-
     it('sends calls in call order, handing off after a failure, with pending held across the handoff', async () => {
       const { client, mockFetch } = getClient();
       mockFetch.get('/post', { post });
@@ -401,6 +381,35 @@ describe('Mutation concurrency', () => {
         expect(bodies(mutationCalls(mockFetch.calls, '/retitle')).map(x => x.title)).toEqual(['A']);
         expect(entity.title).toBe('A');
       });
+    });
+  });
+
+  describe('mutation-context-capture', () => {
+    it.each([
+      { concurrency: 'reject', optimistic: false, overlap: false },
+      { concurrency: 'parallel', optimistic: false, overlap: true },
+      { concurrency: 'reject', optimistic: true, overlap: false },
+      { concurrency: 'serial', optimistic: false, overlap: true },
+      { concurrency: 'serial', optimistic: true, overlap: true },
+    ] as const)("sends every request in getMutation's scope: %o", async ({ concurrency, optimistic, overlap }) => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 }, { delay: 10 });
+      mockFetch.post('/items', { id: 2 });
+
+      class Scoped extends CreateItem {
+        readonly optimisticUpdates = optimistic;
+        readonly config = { concurrency };
+        getBody() {
+          return { sameClient: getContext(QueryClientContext) === client };
+        }
+      }
+
+      const items = withContexts([[QueryClientContext, client]], () => getMutation(Scoped));
+      const a = items.run({ id: 'p1' });
+      if (!overlap) await a;
+      const b = items.run({ id: 'p2' });
+      await expect(Promise.all([a, b])).resolves.toEqual([{ id: 1 }, { id: 2 }]);
+      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }, { sameClient: true }]);
     });
   });
 });
