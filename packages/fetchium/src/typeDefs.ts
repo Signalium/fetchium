@@ -879,6 +879,7 @@ const defineOpenEnum = <T extends readonly string[]>(...values: T): TypeDef<T[nu
 /**
  * Whether `value` is one of the values listed in the `t.openEnum` definition
  * `def`. Narrows out `UnknownEnumValue`, which `===` and `switch` cannot do.
+ * Pass the `t.openEnum(...)` definition itself, not a union or `t.optional(...)`.
  */
 export function isKnownEnumValue<T extends string>(
   def: TypeDef<T>,

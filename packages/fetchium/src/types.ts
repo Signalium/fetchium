@@ -316,13 +316,13 @@ export interface APITypes {
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
 // One implementation for both, so result and params types cannot drift apart.
-type Extract<T, Params extends boolean> =
+type ExtractImpl<T, Params extends boolean> =
   IsAny<T> extends true
     ? any
     : T extends TypeDef<infer U>
-      ? Extract<U, Params>
+      ? ExtractImpl<U, Params>
       : T extends (...args: infer V) => infer Q
-        ? (...args: V) => Extract<Q, Params>
+        ? (...args: V) => ExtractImpl<Q, Params>
         : T extends UnknownEnumBrand
           ? Params extends true
             ? never
@@ -331,13 +331,13 @@ type Extract<T, Params extends boolean> =
             T extends Date
             ? T
             : T extends object
-              ? { [K in keyof T]: Extract<T[K], Params> }
+              ? { [K in keyof T]: ExtractImpl<T[K], Params> }
               : T;
 
-export type ExtractType<T> = Extract<T, false>;
+export type ExtractType<T> = ExtractImpl<T, false>;
 
 /** `ExtractType` for request params: removes `UnknownEnumValue`, so params accept only known enum values. */
-export type ExtractParamsType<T> = Extract<T, true>;
+export type ExtractParamsType<T> = ExtractImpl<T, true>;
 
 export type TypeDefShape = Record<string, TypeDef> | TypeDef;
 

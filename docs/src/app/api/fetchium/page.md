@@ -599,7 +599,7 @@ function isKnownEnumValue<T extends string>(
 ): value is Exclude<T, UnknownEnumValue>;
 ```
 
-Returns `true` when `value` is one of the values listed in the `t.openEnum` definition `def`. Use it before you send a response value as a param or use it as a key: `===` and `switch` do not remove `UnknownEnumValue` from the type. `value` must come from the same enum as `def`.
+Returns `true` when `value` is one of the values listed in `def`. Use it before you send a response value as a param or use it as a key: `===` and `switch` do not remove `UnknownEnumValue` from the type. Pass the `t.openEnum(...)` definition itself, not a union or `t.optional(...)`. `value` must come from the same enum.
 
 | Parameter | Type         | Description                       |
 | --------- | ------------ | --------------------------------- |
