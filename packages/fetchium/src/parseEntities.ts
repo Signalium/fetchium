@@ -66,6 +66,7 @@ export type TrustMemo = Map<EntityInstance, Map<ValidatorDef<unknown>, boolean |
 
 export class ParseContext {
   queryClient: QueryClient | undefined = undefined;
+  openEnumWarnings: WeakSet<object> | undefined = undefined;
   preloadedEntities: PreloadedEntityMap | undefined = undefined;
   warn: WarnFn = noopWarn;
   /** When true, missing optional fields on existing entities are set to
@@ -89,6 +90,7 @@ export class ParseContext {
     isPartialEvent: boolean = false,
   ): void {
     this.queryClient = queryClient;
+    this.openEnumWarnings = queryClient?.openEnumWarnings;
     this.preloadedEntities = preloadedEntities;
     this.warn = warn;
     this.isPartialEvent = isPartialEvent;
@@ -136,9 +138,11 @@ export function parseMutationResponse<T>(
   value: unknown,
   typeDef: TypeDef | ComplexTypeDef,
   warn: WarnFn,
+  openEnumWarnings?: WeakSet<object>,
 ): ParsedMutationResponse<T> {
   const ctx = new ParseContext();
   ctx.reset(undefined, undefined, warn);
+  ctx.openEnumWarnings = openEnumWarnings;
   ctx.eagerFormats = true;
   ctx.parsedFields = new WeakMap();
   const parsed = parseEntities(value, typeDef, ctx);
@@ -384,6 +388,11 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
 }
 
 function warnUnknownEnumValue(ctx: ParseContext, def: InternalObjectFieldTypeDef, value: string, path: string): void {
+  const warned = ctx.openEnumWarnings;
+  if (warned !== undefined) {
+    if (warned.has(def as object)) return;
+    warned.add(def as object);
+  }
   ctx.warn('Unknown open enum value, returning it unchanged', {
     value,
     path,

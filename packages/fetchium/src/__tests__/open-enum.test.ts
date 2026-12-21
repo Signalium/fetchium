@@ -2,8 +2,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { hashValue } from 'signalium/utils';
 import { t, getEntityDef, isKnownEnumValue, ValidatorDef } from '../typeDefs.js';
 import { Entity } from '../proxy.js';
-import { RESTQuery } from '../rest/index.js';
+import { RESTMutation, RESTQuery } from '../rest/index.js';
 import { fetchQuery } from '../query.js';
+import { getMutation } from '../mutation.js';
 import { typeToString } from '../errors.js';
 import { dataSatisfiesDef, parseValue } from '../parseEntities.js';
 import { createTestClient, testWithClient } from './utils.js';
@@ -115,7 +116,7 @@ describe('t.openEnum', () => {
       expect(() => parseValue('c', t.union(t.enum('a'), t.enum('b')), 'test')).toThrow(TypeError);
     });
 
-    it('stays open when the open enum is inside a nested union', () => {
+    it('a nested union that contains an open enum is open', () => {
       const A = t.object({ __typename: t.typename('A'), a: t.string });
       const B = t.object({ __typename: t.typename('B'), b: t.number });
       const C = t.object({ __typename: t.typename('C'), c: t.number });
@@ -178,7 +179,7 @@ describe('t.openEnum', () => {
   });
 
   describe('error text and hashing', () => {
-    it('error text lists the known values and string', () => {
+    it('error text shows the known values and then string', () => {
       expect(typeToString(Frequency as unknown as InternalObjectFieldTypeDef)).toBe('"low" | "high" | string');
       expect(typeToString(t.optional(Frequency) as unknown as InternalObjectFieldTypeDef)).toBe(
         '"low" | "high" | string | undefined',
@@ -200,7 +201,7 @@ describe('t.openEnum', () => {
       channels = t.array(t.openEnum('email', 'push'));
     }
 
-    it('keeps unknown values from a query response and warns per value', async () => {
+    it('keeps unknown values from a query response and warns once per field', async () => {
       const warn = vi.fn();
       const { client, mockFetch } = createTestClient({ log: { warn } });
       mockFetch.get('/alert', {
@@ -224,10 +225,65 @@ describe('t.openEnum', () => {
       const unknownValues = warn.mock.calls
         .filter(call => call[0] === 'Unknown open enum value, returning it unchanged')
         .map(call => (call[1] as { value: unknown }).value);
-      expect(unknownValues).toEqual(['standard', 'sms', 'pager']);
+      expect(unknownValues).toEqual(['standard', 'sms']);
     });
 
-    it('cached data with an unknown value fits an open enum but not a closed one', () => {
+    it('warns once per field for each client, across rows, refetches and mutations', async () => {
+      const warn = vi.fn();
+      const { client, mockFetch } = createTestClient({ log: { warn } });
+      const rows = Array.from({ length: 200 }, () => ({ frequency: 'standard' }));
+      mockFetch.get('/rows', { rows: [...rows, { frequency: 'daily' }] });
+      mockFetch.get('/rows', { rows });
+      mockFetch.post('/rows', { rows });
+
+      try {
+        await testWithClient(client, async () => {
+          class GetRows extends RESTQuery {
+            path = '/rows';
+            result = { rows: t.array(t.object({ frequency: Frequency })) };
+          }
+          class UpdateRows extends RESTMutation {
+            readonly path = '/rows';
+            readonly method = 'POST' as const;
+            readonly result = { rows: t.array(t.object({ frequency: Frequency })) };
+          }
+          const result = await fetchQuery(GetRows);
+          await result.__refetch();
+          await getMutation(UpdateRows).run({});
+        });
+      } finally {
+        client.destroy();
+      }
+
+      const unknownValues = warn.mock.calls
+        .filter(call => call[0] === 'Unknown open enum value, returning it unchanged')
+        .map(call => (call[1] as { value: unknown }).value);
+      expect(unknownValues).toEqual(['standard']);
+    });
+
+    it('warns once per field, whatever the unknown values are', async () => {
+      const warn = vi.fn();
+      const { client, mockFetch } = createTestClient({ log: { warn } });
+      mockFetch.get('/names', { names: Array.from({ length: 150 }, (_, i) => `name-${i}`) });
+
+      try {
+        await testWithClient(client, async () => {
+          class GetNames extends RESTQuery {
+            path = '/names';
+            result = { names: t.array(t.openEnum('known')) };
+          }
+          const { names } = await fetchQuery(GetNames);
+          expect(names).toHaveLength(150);
+        });
+      } finally {
+        client.destroy();
+      }
+
+      const warnings = warn.mock.calls.filter(call => call[0] === 'Unknown open enum value, returning it unchanged');
+      expect(warnings).toHaveLength(1);
+    });
+
+    it('accepts cached data with an unknown value for an open enum, not for a closed one', () => {
       class OpenAlert extends Entity {
         __typename = t.typename('TrustAlert');
         id = t.id;
@@ -371,7 +427,7 @@ describe('t.openEnum', () => {
       }
     });
 
-    it('throws in dev when a shared definition is compared against both an open and a closed enum', () => {
+    it('throws in dev when a reused definition meets both an open and a closed enum', () => {
       const shared = t.object({ f: t.enum('low') });
       class SharedFirst extends Entity {
         __typename = t.typename('SharedDef');

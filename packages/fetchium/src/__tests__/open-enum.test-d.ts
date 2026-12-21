@@ -1,5 +1,4 @@
-// Type tests for `t.openEnum` and `ExtractParamsType<T>`.
-// `npm run check-types` checks them; vitest does not run them.
+// Type tests for `t.openEnum` and `ExtractParamsType<T>`, checked by `npm run check-types`.
 
 import { expectTypeOf } from 'vitest';
 import { isKnownEnumValue, t } from '../typeDefs.js';
@@ -187,7 +186,7 @@ class GetUser extends RESTQuery {
 expectTypeOf<ExtractParamsType<GetUser['params']>>().toEqualTypeOf<ExtractType<GetUser['params']>>();
 
 // ============================================================
-// ExtractParamsType: params of these types compile as they do without open enums
+// Params with recursive or class types compile
 // ============================================================
 
 expectTypeOf<ExtractParamsType<typeof Frequency>>().toEqualTypeOf<'low' | 'high'>();

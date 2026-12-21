@@ -61,7 +61,7 @@ In addition to these basic primitives, there are a number of additional special 
 | `t.const(value)`                    | Literal type of `value`        | Constant value                                                                                                                                                                                    |
 | `t.enum(...values)`                 | Union of literals              | One of a set of constant values                                                                                                                                                                   |
 | `t.enum.caseInsensitive(...values)` | Union of literals              | Case-insensitive set of values. All values get coerced to the casing in the _definition_. While not _recommended_, this is helpful for legacy APIs which may have inconsistent casing             |
-| `t.openEnum(...values)`             | Literals \| `UnknownEnumValue` | String enum that accepts values added later; see [Open Enums](#open-enums)                                                                                                                        |
+| `t.openEnum(...values)`             | Literals \| `UnknownEnumValue` | String enum that accepts values added later. See [Open Enums](#open-enums)                                                                                                                        |
 | `t.typename(value)`                 | Literal string                 | Type identifier for object and [Entity](/core/entities) types                                                                                                                                     |
 | `t.variant(value)`                  | Literal string                 | Variant tag for object and [Entity](/core/entities) types that share a typename in a union. Validates like `t.const(value)`; see [Unions with Shared Typenames](#unions-with-shared-typenames)    |
 | `t.id`                              | `string \| number`             | Identifier for [Entity](/core/entities) types                                                                                                                                                     |
@@ -162,7 +162,7 @@ class Alert extends Entity {
 }
 ```
 
-An unknown string such as `'standard'` is returned unchanged and logged with `log.warn`. A value of the wrong type (such as `42`) fails as in `t.enum`: it throws for a required field and becomes `undefined` for an optional one.
+An unknown string such as `'standard'` is returned unchanged and logged once per field with `log.warn`. A value of the wrong type (such as `42`) fails as in `t.enum`: it throws for a required field and becomes `undefined` for an optional one.
 
 The field type is `'low' | 'high' | UnknownEnumValue`. Editors suggest the known values, and a `switch` on the field needs a `default` branch for new values:
 

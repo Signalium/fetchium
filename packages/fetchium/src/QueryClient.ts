@@ -173,6 +173,8 @@ export class QueryClient {
   storeAcksWrites: boolean = false;
   /** Replaced when a typename gains a class, since the static/dynamic split depends on it. */
   shapeKeyCache = new WeakMap<ValidatorDef<any>, EntityKeys>();
+  /** Open enum fields that already logged a warning. */
+  openEnumWarnings = new WeakSet<object>();
 
   readonly reactivationGraceMs: number;
   readonly reactivationStaggerMs: number;
