@@ -25,6 +25,7 @@ export class MutationResultImpl<Request, Result> {
   private _lastStarted = 0;
   private _drain: Drain<Result> | undefined;
   private _feed!: (outcome: Promise<Result>) => unknown;
+  private _inScope!: (request: Request) => Promise<Result>;
 
   readonly task: ReactiveTask<Result, [Request]>;
 
@@ -46,6 +47,13 @@ export class MutationResultImpl<Request, Result> {
     // The shared task only mirrors the busy interval; each `run()` settles with its own call.
     const shared = task((outcome: Promise<Result>) => outcome, { desc: `Mutation(${this.def.id})` });
     this._feed = shared.run;
+    // A task runs in the scope it was created in, so requests see getMutation's contexts, not the caller's.
+    const scoped = task((start: () => Promise<Result>) => start());
+    this._inScope = request => {
+      let own!: Promise<Result>;
+      scoped.run(() => (own = this.execute(request)));
+      return own;
+    };
     const result = shared as unknown as ReactiveTask<Result, [Request]>;
     result.run = (request: Request) => this.run(request);
     return result;
@@ -67,7 +75,7 @@ export class MutationResultImpl<Request, Result> {
     const call = task(
       async () => {
         try {
-          const value = await this.execute(request);
+          const value = await this._inScope(request);
           if (id === this._lastStarted) drain.outcome = { ok: true, value };
           return value;
         } catch (error) {

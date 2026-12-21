@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { getContext, withContexts } from 'signalium';
+import { QueryClientContext } from '../QueryClient.js';
 import { t } from '../typeDefs.js';
 import { Entity } from '../proxy.js';
 import { RESTQuery, RESTMutation } from '../rest/index.js';
@@ -66,6 +68,21 @@ describe('Mutation concurrency', () => {
         expect(items.isResolved).toBe(true);
         expect(items.isPending).toBe(false);
       });
+    });
+
+    it('runs the request in the scope getMutation was called in, not the caller scope', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 });
+
+      class ScopedCreate extends CreateItem {
+        getBody() {
+          return { sameClient: getContext(QueryClientContext) === client };
+        }
+      }
+
+      const items = withContexts([[QueryClientContext, client]], () => getMutation(ScopedCreate));
+      await expect(items.run({ id: 'p1' })).resolves.toEqual({ id: 1 });
+      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }]);
     });
 
     it('accepts a new call after a failed one instead of leaving the guard stuck', async () => {
