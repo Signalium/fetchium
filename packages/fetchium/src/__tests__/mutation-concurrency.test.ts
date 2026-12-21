@@ -67,6 +67,19 @@ describe('Mutation concurrency', () => {
         expect(items.isPending).toBe(false);
       });
     });
+
+    it('accepts a new call after a failed one instead of leaving the guard stuck', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', {}, { error: new Error('offline') });
+      mockFetch.post('/items', { id: 1 });
+
+      await testWithClient(client, async () => {
+        const items = getMutation(CreateItem);
+        await expect(items.run({ id: 'p1' })).rejects.toThrow('offline');
+        await expect(items.run({ id: 'p2' })).resolves.toEqual({ id: 1 });
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+      });
+    });
   });
 
   describe('optimistic per-call results', () => {
