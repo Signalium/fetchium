@@ -1,4 +1,4 @@
-import { task, type ReactiveTask } from 'signalium';
+import { task, ReactivePromise, type ReactiveTask } from 'signalium';
 import { ComplexTypeDef, MutationEffects, EntityClassOrTypename, type MutationEvent } from './types.js';
 import type { OptimisticUndo } from './optimistic.js';
 import { ValidatorDef, getEntityDef } from './typeDefs.js';
@@ -20,7 +20,11 @@ import { getFailedResponseStatus, withRetry } from './retry.js';
 export class MutationResultImpl<Request, Result> {
   def: MutationDefinition<Request, Result>;
   private queryClient: QueryClient;
-  private _inFlight: boolean = false;
+  // Calls in flight; the shared task settles when this reaches zero.
+  private _active = 0;
+  private _lastStarted = 0;
+  private _drain: Drain<Result> | undefined;
+  private _feed!: (outcome: Promise<Result>) => unknown;
 
   readonly task: ReactiveTask<Result, [Request]>;
 
@@ -39,48 +43,80 @@ export class MutationResultImpl<Request, Result> {
   }
 
   private createTask(): ReactiveTask<Result, [Request]> {
-    return task(
-      async (request: Request): Promise<Result> => {
-        if (!this.def.optimisticUpdates) {
-          if (this._inFlight) {
-            throw new Error('A mutation is already in progress. Await the previous call before starting a new one.');
-          }
-          this._inFlight = true;
-          try {
-            const response = await this.executeWithRetry(request);
+    // The shared task only mirrors the busy interval; each `run()` settles with its own call.
+    const shared = task((outcome: Promise<Result>) => outcome, { desc: `Mutation(${this.def.id})` });
+    this._feed = shared.run;
+    const result = shared as unknown as ReactiveTask<Result, [Request]>;
+    result.run = (request: Request) => this.run(request);
+    return result;
+  }
 
-            const parsed = this.validateResponse(response);
+  run(request: Request): ReactivePromise<Result> {
+    if (!this.def.optimisticUpdates && this._active > 0) {
+      return ReactivePromise.reject(
+        new Error('A mutation is already in progress. Await the previous call before starting a new one.'),
+      );
+    }
 
-            this.processEffects(request, parsed.value, parsed.rawValues);
+    const id = ++this._lastStarted;
+    if (this._active++ === 0) {
+      this._feed(new Promise<Result>((resolve, reject) => (this._drain = { resolve, reject })));
+    }
+    const drain = this._drain!;
 
-            return parsed.value;
-          } finally {
-            this._inFlight = false;
-          }
-        }
-
-        // `run()` can be called from a reactive function that read these entities, which
-        // must not be written during that synchronous run.
-        await undefined;
-        const layers = this.queryClient.optimisticLayers;
-        const owner = {};
-        const undos = this.applyOptimisticEffects(owner, request);
-        let parsed: ParsedMutationResponse<Result>;
+    const call = task(
+      async () => {
         try {
-          parsed = this.validateResponse(await this.executeWithRetry(request));
-        } catch (e) {
-          layers.rollback(owner, undos);
-          throw e;
-        }
-        try {
-          this.processEffects(request, parsed.value, parsed.rawValues, owner);
+          const value = await this.execute(request);
+          if (id === this._lastStarted) drain.outcome = { ok: true, value };
+          return value;
+        } catch (error) {
+          if (id === this._lastStarted) drain.outcome = { ok: false, error };
+          throw error;
         } finally {
-          layers.release(owner, undos);
+          if (--this._active === 0) {
+            this._drain = undefined;
+            const outcome = drain.outcome!;
+            if (outcome.ok) drain.resolve(outcome.value);
+            else drain.reject(outcome.error);
+          }
         }
-        return parsed.value;
       },
       { desc: `Mutation(${this.def.id})` },
     );
+    return call.run();
+  }
+
+  private async execute(request: Request): Promise<Result> {
+    if (!this.def.optimisticUpdates) {
+      const response = await this.executeWithRetry(request);
+
+      const parsed = this.validateResponse(response);
+
+      this.processEffects(request, parsed.value, parsed.rawValues);
+
+      return parsed.value;
+    }
+
+    // `run()` can be called from a reactive function that read these entities, which
+    // must not be written during that synchronous run.
+    await undefined;
+    const layers = this.queryClient.optimisticLayers;
+    const owner = {};
+    const undos = this.applyOptimisticEffects(owner, request);
+    let parsed: ParsedMutationResponse<Result>;
+    try {
+      parsed = this.validateResponse(await this.executeWithRetry(request));
+    } catch (e) {
+      layers.rollback(owner, undos);
+      throw e;
+    }
+    try {
+      this.processEffects(request, parsed.value, parsed.rawValues, owner);
+    } finally {
+      layers.release(owner, undos);
+    }
+    return parsed.value;
   }
 
   private applyOptimisticEffects(owner: object, request: Request): OptimisticUndo[] {
@@ -195,6 +231,13 @@ export class MutationResultImpl<Request, Result> {
       },
     );
   }
+}
+
+interface Drain<Result> {
+  resolve: (value: Result) => void;
+  reject: (error: unknown) => void;
+  // Outcome of the latest-started call; the shared task settles to it at zero.
+  outcome?: { ok: true; value: Result } | { ok: false; error: unknown };
 }
 
 function resolveTypename(entityRef: EntityClassOrTypename): string | undefined {
