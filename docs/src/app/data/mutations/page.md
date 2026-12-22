@@ -131,18 +131,38 @@ const CreateUserForm = component(() => {
 
 The `ReactiveTask` object exposes properties for tracking the mutation state:
 
-| Property      | Type                          | Description                           |
-| ------------- | ----------------------------- | ------------------------------------- |
-| `run(params)` | `(params) => Promise<Result>` | Execute the mutation                  |
-| `isPending`   | `boolean`                     | `true` while the request is in flight |
-| `isResolved`  | `boolean`                     | `true` after the request succeeds     |
-| `isRejected`  | `boolean`                     | `true` if the request failed          |
-| `value`       | `Result \| undefined`         | The resolved result, if available     |
-| `error`       | `Error \| undefined`          | The error, if the request failed      |
+| Property      | Type                          | Description                        |
+| ------------- | ----------------------------- | ---------------------------------- |
+| `run(params)` | `(params) => Promise<Result>` | Execute the mutation               |
+| `isPending`   | `boolean`                     | `true` while any call is in flight |
+| `isResolved`  | `boolean`                     | `true` after the request succeeds  |
+| `isRejected`  | `boolean`                     | `true` if the request failed       |
+| `value`       | `Result \| undefined`         | The resolved result, if available  |
+| `error`       | `Error \| undefined`          | The error, if the request failed   |
 
 Because the task is reactive, reading `isPending`, `isResolved`, or `value` inside a reactive context (a `component()` or `reactive()` function) will automatically re-render when the mutation state changes. This makes it straightforward to show loading spinners, disable buttons, or display success/error states.
 
 A `RESTMutation` whose response is not 2xx rejects with a `RESTResponseError` (from `fetchium/rest`), even when your `fetch` returns error responses instead of throwing. The error carries `status` and the unread `response`, so you can read the body yourself. Effects run only on success.
+
+### Overlapping calls
+
+Each `run()` returns a promise that settles with that call's own result or error, even when other calls overlap it.
+
+```tsx
+const retitle = getMutation(Retitle); // optimisticUpdates = true
+const first = retitle.run({ id: '1', title: 'First' });
+const second = retitle.run({ id: '1', title: 'Second' });
+await first; // First's response, even if Second settles first
+```
+
+The task's own state covers all calls in flight:
+
+- `isPending` stays `true` until every call has settled.
+- Then `value`, `error`, `isResolved` and `isRejected` follow the call that started last, even if it failed and an older call succeeded.
+
+A mutation without `optimisticUpdates` rejects a second `run()` while a call is in flight. Only that second promise rejects. The first call and the task's state are unaffected.
+
+There is no timeout. If a request never settles, `isPending` stays `true`, and a mutation without `optimisticUpdates` refuses every later `run()`.
 
 ---
 
@@ -338,7 +358,7 @@ Optimistic mutations can be run again while a call is in flight, for example a l
 
 - When a call fails, its fields return to the value of the latest call still in flight, or to the last confirmed value if none is.
 - When an earlier call succeeds while a later one is still in flight, the later call's value stays visible. The confirmed value becomes what the field returns to if the later call fails.
-- The task's `value`, `error` and pending state follow the most recent call.
+- Each `run()` settles with its own call. The task's state follows the rules in [Overlapping calls](#overlapping-calls).
 
 Mutations without `optimisticUpdates` still reject a second `run()` while one is in flight.
 

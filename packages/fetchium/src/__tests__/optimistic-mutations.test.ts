@@ -204,8 +204,7 @@ describe('Optimistic mutations', () => {
       readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
     }
 
-    // `run()` returns the task itself, which settles with the latest call, so
-    // the earlier call's outcome is read from the entity after its delay.
+    // Each `run()` settles with its own call; the task's shared state follows the latest call.
     it('shows the latest remaining call when the newest one fails, then the original value', async () => {
       const { client, mockFetch } = getClient();
       mockFetch.get('/post', { post });
@@ -216,15 +215,19 @@ describe('Optimistic mutations', () => {
       await testWithClient(client, async () => {
         const { post: entity } = await fetchQuery(GetOptPost);
         const retitle = getMutation(Retitle);
-        retitle.run({ id: '1', title: 'First' });
+        const first = retitle.run({ id: '1', title: 'First' });
+        const firstRejection = expect(first).rejects.toThrow('offline');
         await sleep();
-        retitle.run({ id: '1', title: 'Second' });
+        const second = retitle.run({ id: '1', title: 'Second' });
+        const secondRejection = expect(second).rejects.toThrow('offline');
         await sleep();
-        retitle.run({ id: '1', title: 'Third' });
+        const third = retitle.run({ id: '1', title: 'Third' });
+        const thirdRejection = expect(third).rejects.toThrow('offline');
         await sleep(25);
         expect(entity.title).toBe('Second');
         await sleep(50);
         expect(entity.title).toBe('Hello');
+        await Promise.all([firstRejection, secondRejection, thirdRejection]);
       });
     });
 
@@ -237,12 +240,14 @@ describe('Optimistic mutations', () => {
       await testWithClient(client, async () => {
         const { post: entity } = await fetchQuery(GetOptPost);
         const retitle = getMutation(Retitle);
-        retitle.run({ id: '1', title: 'First' });
+        const first = retitle.run({ id: '1', title: 'First' });
+        const firstRejection = expect(first).rejects.toThrow('offline');
         await sleep();
-        retitle.run({ id: '1', title: 'Second' });
+        const second = retitle.run({ id: '1', title: 'Second' });
         await sleep(25);
         expect(entity.title).toBe('Second');
-        await expect(retitle).rejects.toThrow();
+        await expect(second).rejects.toThrow('offline');
+        await firstRejection;
         expect(entity.title).toBe('Hello');
       });
     });
@@ -256,12 +261,13 @@ describe('Optimistic mutations', () => {
       await testWithClient(client, async () => {
         const { post: entity } = await fetchQuery(GetOptPost);
         const retitle = getMutation(Retitle);
-        retitle.run({ id: '1', title: 'First' });
+        const first = retitle.run({ id: '1', title: 'First' });
         await sleep();
-        retitle.run({ id: '1', title: 'Second' });
+        const second = retitle.run({ id: '1', title: 'Second' });
         await sleep(25);
         expect(entity.title).toBe('Second');
-        await expect(retitle).rejects.toThrow();
+        await first;
+        await expect(second).rejects.toThrow('offline');
         expect(entity.title).toBe('First');
       });
     });
