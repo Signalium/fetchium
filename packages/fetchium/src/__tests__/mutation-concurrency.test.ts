@@ -162,7 +162,6 @@ describe('Mutation concurrency', () => {
         expect(retitle.isPending).toBe(true);
         expect(retitle.value).toBeUndefined();
         await a;
-        await sleep();
         expect(retitle.isPending).toBe(false);
         expect(retitle.value).toEqual({ b: 2 });
       });
