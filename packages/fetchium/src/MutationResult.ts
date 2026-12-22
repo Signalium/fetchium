@@ -26,6 +26,8 @@ export class MutationResultImpl<Request, Result> {
   private _drain: Drain<Result> | undefined;
   private _feed!: (outcome: Promise<Result>) => unknown;
   private _start!: (request: Request, id: number, drain: Drain<Result>, own: Resolvers<Result>) => unknown;
+  // Settles when the last serial call settles.
+  private _tail: Promise<unknown> = Promise.resolve();
 
   readonly task: ReactiveTask<Result, [Request]>;
 
@@ -94,7 +96,8 @@ export class MutationResultImpl<Request, Result> {
   }
 
   run(request: Request): ReactivePromise<Result> {
-    if (!this.def.optimisticUpdates && this._active > 0) {
+    const mode = this.def.config?.concurrency ?? (this.def.optimisticUpdates ? 'parallel' : 'reject');
+    if (mode === 'reject' && this._active > 0) {
       return ReactivePromise.reject(
         new Error('A mutation is already in progress. Await the previous call before starting a new one.'),
       );
@@ -107,8 +110,20 @@ export class MutationResultImpl<Request, Result> {
       this._drain = { promise, resolve, reject };
       this._feed(promise);
     }
+    const drain = this._drain!;
     const own = ReactivePromise.withResolvers<Result>();
-    this._start(request, id, this._drain!, own);
+    if (mode !== 'serial') {
+      this._start(request, id, drain, own);
+      return own.promise;
+    }
+
+    const prev = this._tail;
+    let release!: () => void;
+    this._tail = new Promise<void>(resolve => (release = resolve));
+    // Registered first: `.then` handlers on the returned promise run before the next call starts, `await` continuations may not.
+    own.promise.then(release, release);
+    // Started from a callback, so `_start` re-enters getMutation's scope after the wait.
+    void prev.then(() => this._start(request, id, drain, own));
     return own.promise;
   }
 

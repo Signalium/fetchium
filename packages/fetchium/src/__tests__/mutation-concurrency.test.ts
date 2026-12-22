@@ -37,6 +37,32 @@ class CreateItem extends RESTMutation {
   readonly body = { id: this.params.id };
 }
 
+class SerialRetitle extends RESTMutation {
+  readonly path = '/retitle';
+  readonly params = { id: t.id, title: t.string };
+  readonly body = { id: this.params.id, title: this.params.title };
+  readonly optimisticUpdates = true;
+  readonly config = { retry: false as const, concurrency: 'serial' as const };
+  readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
+}
+
+class ParallelRetitle extends RESTMutation {
+  readonly path = '/retitle';
+  readonly params = { id: t.id, title: t.string };
+  readonly body = { id: this.params.id, title: this.params.title };
+  readonly config = { retry: false as const, concurrency: 'parallel' as const };
+  readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
+}
+
+class RejectRetitle extends RESTMutation {
+  readonly path = '/retitle';
+  readonly params = { id: t.id, title: t.string };
+  readonly body = { id: this.params.id, title: this.params.title };
+  readonly optimisticUpdates = true;
+  readonly config = { retry: false as const, concurrency: 'reject' as const };
+  readonly effects = { updates: [[OptPost, { id: this.params.id, title: this.params.title }] as const] };
+}
+
 const post = { __typename: 'OptPost', id: '1', title: 'Hello', liked: false, editedAt: '2026-10-01' };
 
 const bodies = (calls: Array<{ options: RequestInit }>) => calls.map(c => JSON.parse(c.options.body as string));
@@ -229,6 +255,162 @@ describe('Mutation concurrency', () => {
         expect(items.value).toEqual({ id: 1 });
         expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p0' }, { id: 'p1' }]);
       });
+    });
+  });
+
+  describe('concurrency: serial', () => {
+    it('starts each queued call after the one before it, not after the first', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 }, { delay: 10 });
+      mockFetch.post('/items', { id: 2 }, { delay: 30 });
+      mockFetch.post('/items', { id: 3 });
+
+      class SerialCreate extends CreateItem {
+        readonly config = { concurrency: 'serial' as const };
+      }
+
+      await testWithClient(client, async () => {
+        const items = getMutation(SerialCreate);
+        const a = items.run({ id: 'p1' });
+        const b = items.run({ id: 'p2' });
+        const c = items.run({ id: 'p3' });
+        await a;
+        await sleep(10);
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+        await expect(Promise.all([b, c])).resolves.toEqual([{ id: 2 }, { id: 3 }]);
+        expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }]);
+      });
+    });
+
+    it('sends calls in call order, handing off after a failure, with pending held across the handoff', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post });
+      mockFetch.post('/retitle', {}, { error: new Error('offline'), delay: 40 });
+      mockFetch.post('/retitle', { b: 2 }, { delay: 30 });
+
+      await testWithClient(client, async () => {
+        const { post: entity } = await fetchQuery(GetOptPost);
+        const retitle = getMutation(SerialRetitle);
+        const a = retitle.run({ id: '1', title: 'A' });
+        const aRejection = expect(a).rejects.toThrow('offline');
+        const b = retitle.run({ id: '1', title: 'B' });
+        await sleep(15);
+        expect(bodies(mutationCalls(mockFetch.calls, '/retitle')).map(x => x.title)).toEqual(['A']);
+        expect(entity.title).toBe('A');
+        expect(retitle.isPending).toBe(true);
+
+        await aRejection;
+        await sleep(5);
+        expect(bodies(mutationCalls(mockFetch.calls, '/retitle')).map(x => x.title)).toEqual(['A', 'B']);
+        expect(entity.title).toBe('B');
+        expect(retitle.isPending).toBe(true);
+
+        await expect(b).resolves.toEqual({ b: 2 });
+        await sleep();
+        expect(retitle.isPending).toBe(false);
+      });
+    });
+
+    it('rolls back the failed call before applying the next optimistic value, and keeps accepting calls', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post });
+      mockFetch.post('/retitle', {}, { error: new Error('offline'), delay: 10 });
+      mockFetch.post('/retitle', { b: 2 }, { delay: 10 });
+      mockFetch.post('/retitle', { c: 3 }, { delay: 10 });
+
+      await testWithClient(client, async () => {
+        const { post: entity } = await fetchQuery(GetOptPost);
+        const retitle = getMutation(SerialRetitle);
+        const a = retitle.run({ id: '1', title: 'A' });
+        let titleWhenARejected: string | undefined;
+        const aSettled = a.catch(() => {
+          titleWhenARejected = entity.title;
+        });
+        const b = retitle.run({ id: '1', title: 'B' });
+        await sleep();
+        expect(entity.title).toBe('A');
+
+        await aSettled;
+        expect(titleWhenARejected).toBe('Hello');
+        await expect(b).resolves.toEqual({ b: 2 });
+        await sleep();
+        expect(entity.title).toBe('B');
+
+        await expect(retitle.run({ id: '1', title: 'C' })).resolves.toEqual({ c: 3 });
+        expect(entity.title).toBe('C');
+      });
+    });
+  });
+
+  describe('concurrency: explicit modes', () => {
+    it('parallel on a non-optimistic mutation sends every call and applies effects in response order', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post });
+      mockFetch.post('/retitle', { a: 1 }, { delay: 40 });
+      mockFetch.post('/retitle', { b: 2 }, { delay: 10 });
+
+      await testWithClient(client, async () => {
+        const { post: entity } = await fetchQuery(GetOptPost);
+        const retitle = getMutation(ParallelRetitle);
+        const a = retitle.run({ id: '1', title: 'A' });
+        const b = retitle.run({ id: '1', title: 'B' });
+        await expect(b).resolves.toEqual({ b: 2 });
+        expect(entity.title).toBe('B');
+        expect(retitle.isPending).toBe(true);
+        await expect(a).resolves.toEqual({ a: 1 });
+        expect(entity.title).toBe('A');
+        await sleep();
+        expect(retitle.isPending).toBe(false);
+        expect(retitle.value).toEqual({ b: 2 });
+        expect(bodies(mutationCalls(mockFetch.calls, '/retitle')).map(x => x.title)).toEqual(['A', 'B']);
+      });
+    });
+
+    it('reject on an optimistic mutation refuses the overlapping call and sends one request', async () => {
+      const { client, mockFetch } = getClient();
+      mockFetch.get('/post', { post });
+      mockFetch.post('/retitle', { a: 1 }, { delay: 20 });
+
+      await testWithClient(client, async () => {
+        const { post: entity } = await fetchQuery(GetOptPost);
+        const retitle = getMutation(RejectRetitle);
+        const a = retitle.run({ id: '1', title: 'A' });
+        const b = retitle.run({ id: '1', title: 'B' });
+        await expect(b).rejects.toThrow(GUARD_MESSAGE);
+        await expect(a).resolves.toEqual({ a: 1 });
+        expect(bodies(mutationCalls(mockFetch.calls, '/retitle')).map(x => x.title)).toEqual(['A']);
+        expect(entity.title).toBe('A');
+      });
+    });
+  });
+
+  describe('mutation-context-capture', () => {
+    it.each([
+      { concurrency: 'reject', optimistic: false, overlap: false },
+      { concurrency: 'parallel', optimistic: false, overlap: true },
+      { concurrency: 'parallel', optimistic: true, overlap: true },
+      { concurrency: 'reject', optimistic: true, overlap: false },
+      { concurrency: 'serial', optimistic: false, overlap: true },
+      { concurrency: 'serial', optimistic: true, overlap: true },
+    ] as const)("sends every request in getMutation's scope: %o", async ({ concurrency, optimistic, overlap }) => {
+      const { client, mockFetch } = getClient();
+      mockFetch.post('/items', { id: 1 }, { delay: 10 });
+      mockFetch.post('/items', { id: 2 });
+
+      class Scoped extends CreateItem {
+        readonly optimisticUpdates = optimistic;
+        readonly config = { concurrency };
+        getBody() {
+          return { sameClient: getContext(QueryClientContext) === client };
+        }
+      }
+
+      const items = withContexts([[QueryClientContext, client]], () => getMutation(Scoped));
+      const a = items.run({ id: 'p1' });
+      if (!overlap) await a;
+      const b = items.run({ id: 'p2' });
+      await expect(Promise.all([a, b])).resolves.toEqual([{ id: 1 }, { id: 2 }]);
+      expect(bodies(mutationCalls(mockFetch.calls, '/items'))).toEqual([{ sameClient: true }, { sameClient: true }]);
     });
   });
 });
