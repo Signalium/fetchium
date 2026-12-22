@@ -178,7 +178,6 @@ describe('Mutation concurrency', () => {
         await expect(b).rejects.toThrow('latest failed');
         expect(retitle.isPending).toBe(true);
         await a;
-        await sleep();
         expect(retitle.isPending).toBe(false);
         expect(retitle.isRejected).toBe(true);
         expect(retitle.isResolved).toBe(false);
@@ -193,7 +192,6 @@ describe('Mutation concurrency', () => {
         await fetchQuery(GetOptPost);
         const retitle = getMutation(Retitle);
         const a = retitle.run({ id: '1', title: 'First' });
-        const aRejection = expect(a).rejects.toThrow('older failed');
         const b = retitle.run({ id: '1', title: 'Second' });
         await b;
         expect(retitle.isPending).toBe(true);
@@ -201,8 +199,7 @@ describe('Mutation concurrency', () => {
         expect(retitle.isRejected).toBe(false);
         expect(retitle.error).toBeUndefined();
 
-        await aRejection;
-        await sleep();
+        await expect(a).rejects.toThrow('older failed');
         expect(retitle.isPending).toBe(false);
         expect(retitle.isResolved).toBe(true);
         expect(retitle.isRejected).toBe(false);
