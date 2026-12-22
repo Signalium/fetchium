@@ -388,6 +388,7 @@ describe('Mutation concurrency', () => {
     it.each([
       { concurrency: 'reject', optimistic: false, overlap: false },
       { concurrency: 'parallel', optimistic: false, overlap: true },
+      { concurrency: 'parallel', optimistic: true, overlap: true },
       { concurrency: 'reject', optimistic: true, overlap: false },
       { concurrency: 'serial', optimistic: false, overlap: true },
       { concurrency: 'serial', optimistic: true, overlap: true },
