@@ -171,7 +171,7 @@ type QueryResult<Q extends Query> = Q['result'] & {
 
 declare function useQuery<Q extends Query>(
   QueryClass: new () => Q,
-  params?: ExtractQueryParams<Q>,
+  params?: ExtractParamsType<Q['params']>,
 ): QueryPromise<Q>;
 ```
 

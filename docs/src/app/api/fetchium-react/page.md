@@ -20,7 +20,7 @@ import { useQuery, useQueries, useSuspenseQuery } from 'fetchium/react';
 ```ts
 function useQuery<T extends Query>(
   QueryClass: new () => T,
-  params?: ExtractQueryParams<T>,
+  params?: ExtractParamsType<T['params']>,
   options?: { enabled?: boolean },
 ): QueryPromise<T>;
 ```
@@ -29,11 +29,11 @@ React hook for fetching a query. Subscribes the component to the query's reactiv
 
 #### Parameters
 
-| Parameter         | Type                    | Description                                                                                                                                                     |
-| ----------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QueryClass`      | `new () => T`           | The query class to instantiate and execute. Must extend `Query` or `RESTQuery`.                                                                                 |
-| `params`          | `ExtractQueryParams<T>` | Parameters matching the query's `params` shape. Optional if the query has no required params. Values can be Signalium `Signal`s for reactive parameter changes. |
-| `options.enabled` | `boolean`               | Defaults to `true`. When `false`, skips fetching and subscribing to the query, but still returns cached data when there is some.                                |
+| Parameter         | Type                             | Description                                                                                                                                                     |
+| ----------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QueryClass`      | `new () => T`                    | The query class to instantiate and execute. Must extend `Query` or `RESTQuery`.                                                                                 |
+| `params`          | `ExtractParamsType<T['params']>` | Parameters matching the query's `params` shape. Optional if the query has no required params. Values can be Signalium `Signal`s for reactive parameter changes. |
+| `options.enabled` | `boolean`                        | Defaults to `true`. When `false`, skips fetching and subscribing to the query, but still returns cached data when there is some.                                |
 
 #### Returns
 
@@ -178,7 +178,7 @@ function useQueries<E extends readonly QueriesEntry<Query>[]>(
 
 type QueriesEntry<T extends Query> = {
   query: new () => T;
-  params?: ExtractQueryParams<T>; // required when the query has required params
+  params?: ExtractParamsType<T['params']>; // required when the query has required params
   enabled?: boolean;
 };
 ```
@@ -222,7 +222,7 @@ const [user, posts] = useQueries([
 ```ts
 function useSuspenseQuery<T extends Query>(
   QueryClass: new () => T,
-  params?: ExtractQueryParams<T>,
+  params?: ExtractParamsType<T['params']>,
 ): ReadyReactivePromise<QueryResult<T>>;
 ```
 
