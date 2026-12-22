@@ -246,8 +246,12 @@ A powerful feature of the adapter is that `fulfillTopic` can be called _before_ 
 this.fulfillTopic('prices:live', { prices: [...] });
 
 // Later, when a component mounts and reads GetPrices,
-// the query resolves immediately with the buffered data
+// its first render already has the buffered data
 ```
+
+On the query's first activation, it takes the buffered data synchronously, so the first render has the value and is never pending. The buffered data wins over any value in the persistent store. Fetchium applies it as-is, without calling `send()`, so an adapter that overrides `send()` to transform data doesn't see it. Your `subscribe(topic)` still runs right after activation, so ongoing updates flow as usual. A query that remounts before it's garbage-collected shows its previous value first, then the topic's data.
+
+A topic rejected with `rejectTopic` before activation takes the normal path. With no cached value, the first render is pending, then the query rejects.
 
 This enables smart pre-fetching strategies where the server pushes data ahead of the UI without any explicit prefetch calls.
 

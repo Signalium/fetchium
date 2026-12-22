@@ -26,6 +26,7 @@ import { Query, QueryDefinition, type ResolvedRetryConfig, resolveRetryConfig } 
 import { EntityInstance } from './EntityInstance.js';
 import { hashValue } from 'signalium/utils';
 import { getFailedResponseStatus, withRetry, type WithRetryOptions } from './retry.js';
+import { TopicQueryAdapter } from './topic/TopicQueryAdapter.js';
 
 function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
   return typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
@@ -102,6 +103,8 @@ export class QueryInstance<T extends Query> {
   private debounceGeneration: number = 0;
   private pendingDebouncedRun: (() => void) | undefined = undefined;
   private startPending: boolean = false;
+  /** The first start subscribes but doesn't send: activation applied a fulfilled topic. */
+  private skipFirstFetch: boolean = false;
   private pendingRestart: (() => void) | undefined = undefined;
   /** Rejects a restart parked while offline or inactive. */
   private parkedRestart: ((error: unknown) => void) | undefined = undefined;
@@ -610,7 +613,15 @@ export class QueryInstance<T extends Query> {
     const fetchStarts = this.fetchStarts;
 
     const root = this.rootEntity;
-    if (root !== undefined && this.rootStorageKey === storageKey) {
+    const topicValue = this.applyFulfilledTopic();
+    if (topicValue !== undefined) {
+      // Newer than any cached value, and what the first send() would return.
+      this.relayState.value = topicValue;
+      this.skipFirstFetch = true;
+      // Counts as this activation's fetch, so a late peek() cache read can't overwrite it.
+      this.fetchStarts++;
+      loaded = undefined;
+    } else if (root !== undefined && this.rootStorageKey === storageKey) {
       // A peek already loaded these params. Keep an invalidation made since.
       if (this.updatedAt !== 0) this.updatedAt = this.dataUpdatedAt;
       this.relayState.value = root.getProxy(this.def.statics.shape as unknown as EntityDef) as QueryResult<T>;
@@ -686,6 +697,7 @@ export class QueryInstance<T extends Query> {
   private adoptParams(extractedParams: Record<string, unknown> | undefined, storageKey: number): void {
     this.currentParams = extractedParams as QueryParams;
     this.storageKey = storageKey;
+    this.skipFirstFetch = false;
     this._queryId = extractedParams !== undefined ? hashValue(extractedParams) : 0;
     // The timestamp is the old params' data. Force a refetch. Before activation it's only an
     // invalidation of the old params, which the new params' cached data mustn't inherit.
@@ -732,7 +744,9 @@ export class QueryInstance<T extends Query> {
 
       // refetch() may have started a fetch since activation.
       const fetchInFlight = this.relayState.isPending && this._abortController !== undefined;
-      if (this.isStale && !fetchInFlight) {
+      const skipFetch = this.skipFirstFetch;
+      this.skipFirstFetch = false;
+      if (this.isStale && !fetchInFlight && !skipFetch) {
         this.runQueryImmediately();
       }
     } catch (error) {
@@ -810,6 +824,26 @@ export class QueryInstance<T extends Query> {
       return result;
     } catch (error) {
       this.queryClient.getContext().log?.warn?.('Failed to reuse query snapshot, fetching instead', error);
+      return undefined;
+    }
+  }
+
+  private applyFulfilledTopic(): QueryResult<T> | undefined {
+    const adapter = this.queryClient.getAdapter(this.def.statics.adapterClass);
+    if (!(adapter instanceof TopicQueryAdapter)) return undefined;
+    const previousUpdatedAt = this.updatedAt;
+    try {
+      const fulfilled = adapter._fulfilledData(this.getOrCreateExecutionContext());
+      if (fulfilled === undefined) return undefined;
+      const now = Date.now();
+      const result = this.applyData(fulfilled.data, now, true);
+      this.updatedAt = now;
+      this.saveQueryMetadata();
+      return result;
+    } catch (error) {
+      // The first send() returns the same data and reports the error.
+      this.queryClient.getContext().log?.warn?.('Failed to apply pre-fulfilled topic, fetching instead', error);
+      this.updatedAt = previousUpdatedAt;
       return undefined;
     }
   }
