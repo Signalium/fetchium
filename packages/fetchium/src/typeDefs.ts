@@ -22,6 +22,7 @@ import {
 import { Prettify } from './type-utils.js';
 import { hashValue, registerCustomHash } from 'signalium/utils';
 import type { Notifier } from 'signalium';
+import type { WarnFn } from './proxy.js';
 
 const entries = Object.entries;
 const isArray = Array.isArray;
@@ -40,23 +41,16 @@ if (IS_DEV) {
     return true;
   };
 
-  const enumIsOpen = (def: unknown): boolean | undefined => {
-    if (def instanceof Set) return def instanceof OpenEnumSet;
-    if (def instanceof ValidatorDef && def.values !== undefined) return def.values instanceof OpenEnumSet;
-    return undefined;
-  };
-
-  const isFieldMap = (shape: unknown): shape is Record<string | symbol, unknown> =>
-    typeof shape === 'object' && shape !== null && !(shape instanceof Set) && !(shape instanceof ValidatorDef);
-
-  // Walks both definitions together and compares only whether each enum is open,
-  // so closed enums with different values stay compatible.
-  const enumOpennessDiffers = (a: unknown, b: unknown, visited: Map<object, Set<object>>): boolean => {
+  // Whether one definition has a variant tag where the other has an open enum, at any depth.
+  const variantTagConflictsWithOpenEnum = (a: unknown, b: unknown, visited: Map<object, Set<object>>): boolean => {
     if (a === b) return false;
-    const aOpen = enumIsOpen(a);
-    const bOpen = enumIsOpen(b);
-    if (aOpen !== undefined && bOpen !== undefined && aOpen !== bOpen) return true;
-    if (a instanceof VariantGroup && b instanceof VariantGroup) return childOpennessDiffers(a.defs, b.defs, visited);
+    if (a instanceof Set && b instanceof Set) {
+      return (
+        (a instanceof VariantSet && b instanceof OpenEnumSet) || (a instanceof OpenEnumSet && b instanceof VariantSet)
+      );
+    }
+    if (a instanceof VariantGroup && b instanceof VariantGroup)
+      return anyChildVariantTagConflicts(a.defs, b.defs, visited);
     if (!(a instanceof ValidatorDef) || !(b instanceof ValidatorDef)) return false;
     // Track pairs: one def can be compared with several others, and entities can reference themselves.
     let seen = visited.get(a);
@@ -65,21 +59,25 @@ if (IS_DEV) {
     seen.add(b);
     const aLiveValue = a._liveConfig?.valueType;
     const bLiveValue = b._liveConfig?.valueType;
-    if (aLiveValue !== undefined && bLiveValue !== undefined && enumOpennessDiffers(aLiveValue, bLiveValue, visited)) {
+    if (
+      aLiveValue !== undefined &&
+      bLiveValue !== undefined &&
+      variantTagConflictsWithOpenEnum(aLiveValue, bLiveValue, visited)
+    ) {
       return true;
     }
-    if (isFieldMap(a.shape) && isFieldMap(b.shape)) return childOpennessDiffers(a.shape, b.shape, visited);
-    return enumOpennessDiffers(a.shape, b.shape, visited);
+    if (isFieldMap(a.shape) && isFieldMap(b.shape)) return anyChildVariantTagConflicts(a.shape, b.shape, visited);
+    return variantTagConflictsWithOpenEnum(a.shape, b.shape, visited);
   };
 
   // A union keeps its array and record members under symbol keys, which `Object.keys` skips.
-  const childOpennessDiffers = (
+  const anyChildVariantTagConflicts = (
     a: Record<string | symbol, unknown>,
     b: Record<string | symbol, unknown>,
     visited: Map<object, Set<object>>,
   ): boolean => {
     for (const key of Reflect.ownKeys(a)) {
-      if (key in b && enumOpennessDiffers(a[key], b[key], visited)) return true;
+      if (key in b && variantTagConflictsWithOpenEnum(a[key], b[key], visited)) return true;
     }
     return false;
   };
@@ -102,7 +100,10 @@ if (IS_DEV) {
     if (a instanceof Set && b instanceof Set) {
       const aIsOpen = a instanceof OpenEnumSet;
       const bIsOpen = b instanceof OpenEnumSet;
-      if (aIsOpen !== bIsOpen) return false;
+      // An open and a closed enum merge as open with the values of both.
+      if (aIsOpen !== bIsOpen) return true;
+      // `a` is the merged definition, which holds every value when it is open.
+      if (aIsOpen) return [...b].every(v => a.has(v));
       return setsEqual(a, b);
     }
 
@@ -127,7 +128,6 @@ if (IS_DEV) {
       const aFormat = aMask >> SHIFT;
       const bFormat = bMask >> SHIFT;
       if (aFormat !== 0 && bFormat !== 0 && aFormat !== bFormat) return false;
-      if (enumOpennessDiffers(a, b, new Map())) return false;
 
       if (a.shape === b.shape) return true;
 
@@ -150,16 +150,114 @@ if (IS_DEV) {
       return true;
     }
 
+    // Compares field maps, such as the shape of an array element, on the fields both have.
+    if (isFieldMap(a) && isFieldMap(b)) {
+      for (const key of Object.keys(a)) {
+        if (key in b && !fieldTypesCompatible(a[key], b[key])) return false;
+      }
+      return true;
+    }
+
     return false;
   };
 
   assertFieldTypesCompatible = (typename: string, field: string, a: unknown, b: unknown) => {
-    if (!fieldTypesCompatible(a, b)) {
+    if (!fieldTypesCompatible(a, b) || variantTagConflictsWithOpenEnum(a, b, new Map())) {
       throw new Error(
         `[fetchium] Entity typename '${typename}' has incompatible type for field '${field}' across different entity definitions`,
       );
     }
   };
+}
+
+const isFieldMap = (shape: unknown): shape is Record<string | symbol, unknown> =>
+  typeof shape === 'object' && shape !== null && !(shape instanceof Set) && !(shape instanceof ValidatorDef);
+
+/**
+ * Returns `a` with each enum open, with the values of both, where either side is open.
+ * Calls `onClosedEnumOpened` when it opens a closed enum of `a`.
+ * Leaves entity references as they are, because each typename merges separately.
+ */
+function mergeOpenEnums(a: unknown, b: unknown, onClosedEnumOpened?: () => void): unknown {
+  if (a === b) return a;
+
+  if (a instanceof Set && b instanceof Set) {
+    if (a instanceof VariantSet || b instanceof VariantSet) return a;
+    const aIsOpen = a instanceof OpenEnumSet;
+    if (!aIsOpen && !(b instanceof OpenEnumSet)) return a;
+    if (aIsOpen && [...b].every(v => a.has(v))) return a;
+    if (!aIsOpen) onClosedEnumOpened?.();
+    return new OpenEnumSet([...a, ...b]);
+  }
+
+  if (a instanceof VariantGroup && b instanceof VariantGroup) {
+    const defs = mergeOpenEnumsByKey(a.defs, b.defs, onClosedEnumOpened);
+    if (defs === a.defs) return a;
+    const group = new VariantGroup(a.variantField);
+    Object.assign(group.defs, defs);
+    return group;
+  }
+
+  if (!(a instanceof ValidatorDef) || !(b instanceof ValidatorDef)) return a;
+  if ((a.mask & Mask.ENTITY) !== 0 || (b.mask & Mask.ENTITY) !== 0) return a;
+
+  const values =
+    a.values !== undefined && b.values !== undefined
+      ? (mergeOpenEnums(a.values, b.values, onClosedEnumOpened) as typeof a.values)
+      : a.values;
+  const shape =
+    isFieldMap(a.shape) && isFieldMap(b.shape)
+      ? mergeOpenEnumsByKey(a.shape, b.shape, onClosedEnumOpened)
+      : a.shape !== undefined && b.shape !== undefined
+        ? mergeOpenEnums(a.shape, b.shape, onClosedEnumOpened)
+        : a.shape;
+
+  let liveConfig = a._liveConfig;
+  const aLiveValue = liveConfig?.valueType;
+  const bLiveValue = b._liveConfig?.valueType;
+  if (liveConfig !== undefined && aLiveValue !== undefined && bLiveValue !== undefined) {
+    const valueType = mergeOpenEnums(aLiveValue, bLiveValue, onClosedEnumOpened) as InternalTypeDef;
+    if (valueType !== aLiveValue) {
+      liveConfig = new LiveFieldConfig(
+        liveConfig.type,
+        liveConfig.entityDefs,
+        liveConfig.constraintFieldRefs,
+        liveConfig.sort,
+        valueType,
+        liveConfig.onCreate,
+        liveConfig.onUpdate,
+        liveConfig.onDelete,
+      );
+    }
+  }
+
+  if (values === a.values && shape === a.shape && liveConfig === a._liveConfig) return a;
+
+  const merged = ValidatorDef.cloneWith(a, 0 as Mask);
+  merged.values = values;
+  merged.shape = shape as typeof a.shape;
+  merged._liveConfig = liveConfig;
+  return merged;
+}
+
+/** Merges open enums key by key, including the symbol keys that hold union array and record members. */
+function mergeOpenEnumsByKey<T extends Record<string | symbol, unknown>>(
+  a: T,
+  b: Record<string | symbol, unknown>,
+  onClosedEnumOpened: (() => void) | undefined,
+): T {
+  let merged: T | undefined;
+  for (const key of Reflect.ownKeys(a)) {
+    if (!(key in b)) continue;
+    const value = mergeOpenEnums(a[key], b[key], onClosedEnumOpened);
+    if (value === a[key]) continue;
+    if (merged === undefined) {
+      merged = Object.create(Object.getPrototypeOf(a)) as T;
+      for (const k of Reflect.ownKeys(a)) (merged as Record<string | symbol, unknown>)[k] = a[k];
+    }
+    (merged as Record<string | symbol, unknown>)[key] = value;
+  }
+  return merged ?? a;
 }
 
 function makeOptional(fieldDef: unknown): unknown {
@@ -185,7 +283,9 @@ function mergeObjectShapes(
   shapes: (Record<string, unknown> | undefined)[],
   count: number,
   typename: string,
+  warn: WarnFn | undefined,
   variantField?: string,
+  pathPrefix = '',
 ): Record<string, unknown> {
   const allKeys = new Set<string>();
   for (const shape of shapes) {
@@ -226,19 +326,15 @@ function mergeObjectShapes(
       }
     }
 
-    let presentCount = 0;
-    let firstDef: unknown = undefined;
+    const presentDefs: unknown[] = [];
     const nestedShapes: (Record<string, unknown> | undefined)[] = [];
     let allPlainObjects = true;
+    const path = pathPrefix + key;
 
     for (const shape of shapes) {
       const fieldDef = shape?.[key];
       if (fieldDef !== undefined) {
-        presentCount++;
-        if (firstDef === undefined) firstDef = fieldDef;
-        if (IS_DEV && firstDef !== undefined && fieldDef !== firstDef && !isPlainObjectDef(fieldDef)) {
-          assertFieldTypesCompatible(typename, key, firstDef, fieldDef);
-        }
+        presentDefs.push(fieldDef);
         if (isPlainObjectDef(fieldDef)) {
           nestedShapes.push(fieldDef.shape as Record<string, unknown>);
         } else {
@@ -251,12 +347,35 @@ function mergeObjectShapes(
       }
     }
 
+    const presentCount = presentDefs.length;
     if (allPlainObjects && presentCount > 0) {
-      const innerMerged = mergeObjectShapes(nestedShapes, count, typename);
+      const innerMerged = mergeObjectShapes(nestedShapes, count, typename, warn, undefined, `${path}.`);
       const newDef = new ValidatorDef(Mask.OBJECT, innerMerged as any);
       merged[key] = presentCount < count ? makeOptional(newDef) : newDef;
     } else {
-      merged[key] = presentCount < count ? makeOptional(firstDef!) : firstDef!;
+      const firstDef = presentDefs[0];
+      // The first pass opens each enum that any definition has open.
+      // The second pass then adds the values of all definitions, in any order.
+      let mergedDef = firstDef;
+      for (const fieldDef of presentDefs) mergedDef = mergeOpenEnums(mergedDef, fieldDef);
+      for (const fieldDef of presentDefs) mergedDef = mergeOpenEnums(mergedDef, fieldDef);
+
+      if (IS_DEV) {
+        for (const fieldDef of presentDefs) {
+          if (fieldDef !== firstDef && !isPlainObjectDef(fieldDef)) {
+            assertFieldTypesCompatible(typename, key, mergedDef, fieldDef);
+          }
+        }
+        let closedEnumOpened = false;
+        for (const fieldDef of presentDefs) mergeOpenEnums(fieldDef, mergedDef, () => (closedEnumOpened = true));
+        if (closedEnumOpened) {
+          warn?.(
+            `[fetchium] Entity typename '${typename}' declares field '${path}' as an open enum in one entity definition and a closed enum in another. Fetchium merges it as open.`,
+            { typename, field: path },
+          );
+        }
+      }
+      merged[key] = presentCount < count ? makeOptional(mergedDef) : mergedDef;
     }
   }
 
@@ -316,7 +435,8 @@ export class ValidatorDef<T> {
     this.idField = idField;
   }
 
-  static merge(defs: ValidatorDef<any>[]): ValidatorDef<any> {
+  /** In development, `warn` gets each field that is an open enum in one definition and a closed enum in another. */
+  static merge(defs: ValidatorDef<any>[], warn?: WarnFn): ValidatorDef<any> {
     if (defs.length === 1) return defs[0];
 
     const count = defs.length;
@@ -335,7 +455,7 @@ export class ValidatorDef<T> {
       }
     }
 
-    const mergedShape = mergeObjectShapes(shapes, count, typename, variantField);
+    const mergedShape = mergeObjectShapes(shapes, count, typename, warn, variantField);
 
     let idField: string | symbol | undefined;
     let typenameField: string | undefined;

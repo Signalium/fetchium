@@ -372,7 +372,7 @@ export class QueryClient {
     const defs = this.typenameRegistry.get(typename);
     if (defs === undefined) return undefined;
 
-    merged = ValidatorDef.merge(defs);
+    merged = ValidatorDef.merge(defs, this.context.log?.warn);
     this.mergedDefCache.set(typename, merged);
     return merged;
   }
