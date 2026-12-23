@@ -361,7 +361,9 @@ export class AsyncQueryStore implements QueryStore {
     if (entityIds !== undefined) {
       preloadedEntities = new Map();
       if (!(await this.preloadEntities(entityIds, preloadedEntities))) {
-        this.deleteQuery(queryKey);
+        // Do not enqueue DeleteQuery here: a concurrent SaveQuery or another tab
+        // sharing this store may have already replaced queryKey and dropped an
+        // older entity while preloadEntities was awaiting reads.
         return undefined;
       }
     }

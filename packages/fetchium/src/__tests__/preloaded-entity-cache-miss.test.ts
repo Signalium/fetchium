@@ -416,7 +416,7 @@ describe('Preloaded entity cache miss & refCount lifecycle', () => {
       return { delegate, store };
     }
 
-    it('treats a missing direct or transitive entity as a clean cache miss and deletes the stale query', async () => {
+    it('treats a missing direct or transitive entity as a clean cache miss without deleting the stored key', async () => {
       class Leaf extends Entity {
         __typename = t.typename('AsyncLeaf');
         id = t.id;
@@ -464,8 +464,9 @@ describe('Preloaded entity cache miss & refCount lifecycle', () => {
       expect(loaded).toBeUndefined();
       await waitForSettled(store);
 
-      expect(await delegate.getString(valueKeyFor(queryKey))).toBeUndefined();
-      expect(await delegate.getNumber(updatedAtKeyFor(queryKey))).toBeUndefined();
+      // loadQuery returns a clean cache miss without enqueuing a destructive DeleteQuery
+      expect(await delegate.getString(valueKeyFor(queryKey))).toBeDefined();
+      expect(await delegate.getNumber(updatedAtKeyFor(queryKey))).toBeDefined();
     });
 
     it('does not silently drop array items when a cached array entity is missing', async () => {
@@ -550,6 +551,135 @@ describe('Preloaded entity cache miss & refCount lifecycle', () => {
       expect(await delegate.getNumber(refCountKeyFor(middleKey))).toBeUndefined();
       expect(await delegate.getString(valueKeyFor(leafKey))).toBeDefined();
       expect(await delegate.getNumber(refCountKeyFor(leafKey))).toBe(1);
+    });
+
+    it('does not delete a newer SaveQuery when a stale loadQuery hits a missing entity mid-preload', async () => {
+      const { delegate, store } = createAsyncStore();
+      const queryDef = { statics: { id: 'GET:/items/:id', cache: { cacheTime: 60 } } } as any;
+      const queryKey = 1001;
+      const oldLeafKey = 2001;
+      const newLeafKey = 2002;
+      const t1 = Date.now() - 1000;
+      const t2 = Date.now();
+
+      store.saveEntity(oldLeafKey, { __typename: 'Item', id: 1, name: 'Old' });
+      store.saveQuery(queryDef, queryKey, { item: { __entityRef: oldLeafKey } }, t1, new Set([oldLeafKey]));
+      await waitForSettled(store);
+
+      // Intercept preloadEntities right before reading oldLeafKey
+      let releaseRead!: () => void;
+      const readPaused = new Promise<void>(resolve => {
+        const origGetString = delegate.getString.bind(delegate);
+        delegate.getString = async (key: string) => {
+          if (key === valueKeyFor(oldLeafKey)) {
+            delegate.getString = origGetString;
+            resolve();
+            await new Promise<void>(r => {
+              releaseRead = r;
+            });
+          }
+          return origGetString(key);
+        };
+      });
+
+      const staleLoadPromise = store.loadQuery(queryDef, queryKey);
+      await readPaused;
+
+      // While loadQuery is mid-preload, a newer SaveQuery(K) replaces the refs and deletes oldLeafKey
+      store.saveEntity(newLeafKey, { __typename: 'Item', id: 2, name: 'Fresh' });
+      store.saveQuery(queryDef, queryKey, { item: { __entityRef: newLeafKey } }, t2, new Set([newLeafKey]));
+      await waitForSettled(store);
+
+      expect(await delegate.getString(valueKeyFor(oldLeafKey))).toBeUndefined();
+
+      // Resume stale reader: it sees oldLeafKey missing and returns undefined without deleting K
+      releaseRead();
+      expect(await staleLoadPromise).toBeUndefined();
+      await waitForSettled(store);
+
+      // Fresh value, updatedAt, and newLeafKey must survive intact
+      expect(await delegate.getString(valueKeyFor(queryKey))).toBe(
+        JSON.stringify({ item: { __entityRef: newLeafKey } }),
+      );
+      expect(await delegate.getNumber(updatedAtKeyFor(queryKey))).toBe(t2);
+      expect(await delegate.getString(valueKeyFor(newLeafKey))).toBeDefined();
+
+      // Subsequent loadQuery returns the fresh cached entry
+      const freshLoaded = await store.loadQuery(queryDef, queryKey);
+      expect(freshLoaded).toBeDefined();
+      expect(freshLoaded?.updatedAt).toBe(t2);
+      expect(freshLoaded?.value).toEqual({ item: { __entityRef: newLeafKey } });
+      expect(freshLoaded?.preloadedEntities?.get(newLeafKey)).toEqual({ __typename: 'Item', id: 2, name: 'Fresh' });
+    });
+
+    it('does not clobber a concurrent write from another tab sharing the same persistent store', async () => {
+      const sharedDelegate = new MockAsyncPersistentStore();
+      const tabA = new AsyncQueryStore({
+        isWriter: true,
+        connect: () => ({ sendMessage: () => {} }),
+        delegate: sharedDelegate,
+      });
+      const tabB = new AsyncQueryStore({
+        isWriter: true,
+        connect: () => ({ sendMessage: () => {} }),
+        delegate: sharedDelegate,
+      });
+
+      const queryDef = { statics: { id: 'GET:/shared/:id', cache: { cacheTime: 60 } } } as any;
+      const queryKey = 3001;
+      const oldEntityKey = 4001;
+      const newEntityKey = 4002;
+      const t1 = Date.now() - 1000;
+      const t2 = Date.now();
+
+      tabA.saveEntity(oldEntityKey, { __typename: 'Shared', id: 1, label: 'TabA-Old' });
+      tabA.saveQuery(queryDef, queryKey, { entry: { __entityRef: oldEntityKey } }, t1, new Set([oldEntityKey]));
+      await waitForSettled(tabA);
+
+      // Pause tabA right before preloadEntities reads oldEntityKey
+      let releaseTabA!: () => void;
+      const tabAPaused = new Promise<void>(resolve => {
+        const origGetString = sharedDelegate.getString.bind(sharedDelegate);
+        sharedDelegate.getString = async (key: string) => {
+          if (key === valueKeyFor(oldEntityKey)) {
+            sharedDelegate.getString = origGetString;
+            resolve();
+            await new Promise<void>(r => {
+              releaseTabA = r;
+            });
+          }
+          return origGetString(key);
+        };
+      });
+
+      const tabALoadPromise = tabA.loadQuery(queryDef, queryKey);
+      await tabAPaused;
+
+      // Tab B writes a newer SaveQuery(K) to the shared store, cascade-deleting oldEntityKey
+      tabB.saveEntity(newEntityKey, { __typename: 'Shared', id: 2, label: 'TabB-Fresh' });
+      tabB.saveQuery(queryDef, queryKey, { entry: { __entityRef: newEntityKey } }, t2, new Set([newEntityKey]));
+      await waitForSettled(tabB);
+
+      expect(await sharedDelegate.getString(valueKeyFor(oldEntityKey))).toBeUndefined();
+
+      // Resume tabA: it returns undefined without deleting tabB's fresh entry
+      releaseTabA();
+      expect(await tabALoadPromise).toBeUndefined();
+      await waitForSettled(tabA);
+      await waitForSettled(tabB);
+
+      expect(await sharedDelegate.getString(valueKeyFor(queryKey))).toBe(
+        JSON.stringify({ entry: { __entityRef: newEntityKey } }),
+      );
+      expect(await sharedDelegate.getNumber(updatedAtKeyFor(queryKey))).toBe(t2);
+
+      const freshFromTabA = await tabA.loadQuery(queryDef, queryKey);
+      expect(freshFromTabA?.updatedAt).toBe(t2);
+      expect(freshFromTabA?.preloadedEntities?.get(newEntityKey)).toEqual({
+        __typename: 'Shared',
+        id: 2,
+        label: 'TabB-Fresh',
+      });
     });
   });
 
