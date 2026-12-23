@@ -332,6 +332,7 @@ export class AsyncQueryStore implements QueryStore {
         break;
       case StoreMessageType.DeleteQuery:
         await this.writerDeleteValue(msg.queryKey);
+        await this.delegate!.delete(updatedAtKeyFor(msg.queryKey));
         break;
     }
   }
@@ -359,7 +360,10 @@ export class AsyncQueryStore implements QueryStore {
     let preloadedEntities: PreloadedEntityMap | undefined;
     if (entityIds !== undefined) {
       preloadedEntities = new Map();
-      await this.preloadEntities(entityIds, preloadedEntities);
+      if (!(await this.preloadEntities(entityIds, preloadedEntities))) {
+        this.deleteQuery(queryKey);
+        return undefined;
+      }
     }
 
     this.activateQuery(queryDef, queryKey);
@@ -372,9 +376,9 @@ export class AsyncQueryStore implements QueryStore {
     };
   }
 
-  private async preloadEntities(entityIds: Uint32Array, preloaded: PreloadedEntityMap): Promise<void> {
+  private async preloadEntities(entityIds: Uint32Array, preloaded: PreloadedEntityMap): Promise<boolean> {
     if (!this.delegate) {
-      return;
+      return false;
     }
 
     for (const entityId of entityIds) {
@@ -383,7 +387,7 @@ export class AsyncQueryStore implements QueryStore {
       const entityValue = await this.delegate.getString(valueKeyFor(entityId));
 
       if (entityValue === undefined) {
-        continue;
+        return false;
       }
 
       preloaded.set(entityId, JSON.parse(entityValue) as Record<string, unknown>);
@@ -394,8 +398,11 @@ export class AsyncQueryStore implements QueryStore {
         continue;
       }
 
-      await this.preloadEntities(childIds, preloaded);
+      if (!(await this.preloadEntities(childIds, preloaded))) {
+        return false;
+      }
     }
+    return true;
   }
 
   saveQuery(
@@ -624,31 +631,29 @@ export class AsyncQueryStore implements QueryStore {
         }
       }
     } else {
-      // Convert the set to a Uint32Array and capture all the refIds before we
-      // delete previous ones from the set
       // NOTE: Using spread operator because Hermes (React Native) doesn't correctly
       // handle new Uint32Array(Set) - it produces an empty array instead of converting
       const newRefIds = new Uint32Array([...refIds]);
+      const prevSet = prevRefIds !== undefined ? new Set<number>(prevRefIds) : undefined;
 
-      if (prevRefIds !== undefined) {
-        // Process new refs: increment if not in old
-        for (let i = 0; i < prevRefIds.length; i++) {
-          const refId = prevRefIds[i];
+      // Increment newly added refs before decrementing removed ones so a
+      // removed ref's cascade delete cannot wipe a child that is now directly
+      // referenced by this record.
+      for (const refId of refIds) {
+        if (prevSet === undefined || !prevSet.has(refId)) {
+          await this.incrementRefCount(refId);
+        }
+      }
 
-          if (refIds.has(refId)) {
-            refIds.delete(refId);
-          } else {
+      await delegate.setBuffer(refIdsKey, newRefIds);
+
+      if (prevSet !== undefined) {
+        for (const refId of prevSet) {
+          if (!refIds.has(refId)) {
             await this.decrementRefCount(refId);
           }
         }
       }
-
-      // No previous refs, increment all unique new refs
-      for (const refId of refIds) {
-        await this.incrementRefCount(refId);
-      }
-
-      await delegate.setBuffer(refIdsKey, newRefIds);
     }
   }
 
@@ -696,7 +701,7 @@ export class AsyncQueryStore implements QueryStore {
 
     const newCount = currentCount - 1;
 
-    if (newCount === 0) {
+    if (newCount <= 0) {
       // Entity exists, cascade delete it
       await this.writerDeleteValue(refId);
     } else {

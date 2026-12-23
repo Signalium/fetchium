@@ -173,8 +173,9 @@ export function typeError(path: string, expectedType: InternalObjectFieldTypeDef
 }
 
 /**
- * An in-memory entity doesn't satisfy a cached query's shape. Drops the whole
- * cached query rather than filtering the item out.
+ * An in-memory entity doesn't satisfy a cached query's shape, or a referenced
+ * cached entity is missing from the preloaded map. Drops the whole cached
+ * query rather than filtering the item out.
  */
 export class CachedEntityMismatchError extends Error {
   constructor(message: string) {
