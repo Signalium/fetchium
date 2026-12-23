@@ -485,16 +485,16 @@ No-op garbage collection manager. All methods are no-ops.
 ```ts
 function fetchQuery<T extends Query>(
   QueryClass: new () => T,
-  params?: ExtractQueryParams<T>,
+  params?: ExtractParamsType<T['params']>,
 ): QueryPromise<T>;
 ```
 
 Fetches a query reactively. Must be called within a reactive context where `QueryClientContext` is provided. Returns a `QueryPromise` (a `ReactivePromise`) that resolves to the query result.
 
-| Parameter    | Type                    | Description                                                                                                                                                     |
-| ------------ | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QueryClass` | `new () => T`           | The query class to instantiate and execute.                                                                                                                     |
-| `params`     | `ExtractQueryParams<T>` | Parameters matching the query's `params` shape. Optional if the query has no required params. Values can be Signalium `Signal`s for reactive parameter changes. |
+| Parameter    | Type                             | Description                                                                                                                                                     |
+| ------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QueryClass` | `new () => T`                    | The query class to instantiate and execute.                                                                                                                     |
+| `params`     | `ExtractParamsType<T['params']>` | Parameters matching the query's `params` shape. Optional if the query has no required params. Values can be Signalium `Signal`s for reactive parameter changes. |
 
 **Returns:** `QueryPromise<T>` — a reactive promise with `.value`, `.isPending`, `.isResolved`, `.isRejected`, `.error`.
 
@@ -758,18 +758,17 @@ The `t` object provides a declarative type definition DSL for describing query p
 
 ### Utility types
 
-| Type                    | Definition                           | Description                                                                                   |
-| ----------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `TypeDef<T>`            | Branded phantom type                 | Represents a type definition in the public API.                                               |
-| `TypeDefShape`          | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                 |
-| `ExtractType<T>`        | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                             |
-| `ExtractQueryParams<T>` | Conditional type                     | Extracts the params type from a `Query` subclass.                                             |
-| `UnknownEnumValue`      | Branded `string`                     | A `t.openEnum` value that is not in its list.                                                 |
-| `ExtractParamsType<T>`  | Conditional type                     | Like `ExtractType<T>`, but removes `UnknownEnumValue`. The type of query and mutation params. |
-| `Draft<T>`              | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                 |
-| `ParseResult<T>`        | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                               |
-| `ParseSuccess<T>`       | `{ success: true; value: T }`        | Successful parse.                                                                             |
-| `ParseError`            | `{ success: false; error: Error }`   | Failed parse.                                                                                 |
+| Type                   | Definition                           | Description                                                                                                              |
+| ---------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `TypeDef<T>`           | Branded phantom type                 | Represents a type definition in the public API.                                                                          |
+| `TypeDefShape`         | `Record<string, TypeDef> \| TypeDef` | A shape for query results or mutation params.                                                                            |
+| `ExtractType<T>`       | Conditional type                     | Extracts the TypeScript type from a `TypeDef<T>`.                                                                        |
+| `UnknownEnumValue`     | Branded `string`                     | A `t.openEnum` value that is not in its list.                                                                            |
+| `ExtractParamsType<T>` | Conditional type                     | Like `ExtractType<T>`, but removes `UnknownEnumValue`. `ExtractParamsType<Q['params']>` is the params type of query `Q`. |
+| `Draft<T>`             | Recursive mapped type                | Recursively removes `readonly` from all properties. Return type of `draft()`.                                            |
+| `ParseResult<T>`       | `ParseSuccess<T> \| ParseError`      | Result of `t.result()` parsing.                                                                                          |
+| `ParseSuccess<T>`      | `{ success: true; value: T }`        | Successful parse.                                                                                                        |
+| `ParseError`           | `{ success: false; error: Error }`   | Failed parse.                                                                                                            |
 
 ### Store types
 

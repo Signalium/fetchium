@@ -177,7 +177,15 @@ switch (alert.frequency) {
 }
 ```
 
-Query and mutation params accept only known values. A check such as `alert.frequency === 'low'` does not remove `UnknownEnumValue` from the type. Use `isKnownEnumValue` before you send a value from a response or use it as a key:
+Where `UnknownEnumValue` appears, and how to get the known values:
+
+| Value                                                              | Type                                  | To get known values         |
+| ------------------------------------------------------------------ | ------------------------------------- | --------------------------- |
+| A response field                                                   | `'low' \| 'high' \| UnknownEnumValue` | `isKnownEnumValue`          |
+| Params you pass to `fetchQuery`, hooks, or mutations               | `'low' \| 'high'`                     | Nothing to do               |
+| `this.params` or `ctx.params` inside a query, mutation, or adapter | `'low' \| 'high' \| UnknownEnumValue` | Cast to `ExtractParamsType` |
+
+`===` and `switch` do not remove `UnknownEnumValue` from the type. Use `isKnownEnumValue` before you send a value from a response or use it as a key:
 
 ```ts
 import { isKnownEnumValue } from 'fetchium';
@@ -188,9 +196,20 @@ if (isKnownEnumValue(Frequency, alert.frequency)) {
 }
 ```
 
-To type params in your own code, use `ExtractParamsType<T['params']>`.
+Inside a query or adapter, params keep the type of their definition. Callers can pass only known values, so the cast is safe:
 
-Use `t.openEnum` for response values that the server can extend, such as statuses or categories. Use `t.enum` for request params, and when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
+```ts
+import { QueryAdapter, type ExtractParamsType } from 'fetchium';
+
+class AlertsAdapter extends QueryAdapter {
+  async send(ctx: GetAlerts, signal: AbortSignal) {
+    const { frequency } = ctx.params as ExtractParamsType<GetAlerts['params']>;
+    // frequency is 'low' | 'high' here
+  }
+}
+```
+
+Use `t.openEnum` for values that the server can extend, such as statuses or categories. Use `t.enum` when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
 
 ### Parse Results
 
