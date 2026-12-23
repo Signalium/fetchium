@@ -183,7 +183,7 @@ Where `UnknownEnumValue` appears, and how to get the known values:
 | ------------------------------------------------------- | ------------------------------------- | --------------------------- |
 | A response field                                        | `'low' \| 'high' \| UnknownEnumValue` | `isKnownEnumValue`          |
 | Params you pass to `fetchQuery`, hooks or mutations     | `'low' \| 'high'`                     | Nothing to do               |
-| `this.params` or `ctx.params` inside a query or adapter | `'low' \| 'high' \| UnknownEnumValue` | Cast to `ExtractParamsType` |
+| `this.params` or `ctx.params` inside a query, mutation or adapter | `'low' \| 'high' \| UnknownEnumValue` | Cast to `ExtractParamsType` |
 
 `===` and `switch` do not remove `UnknownEnumValue` from the type. Use `isKnownEnumValue` before you send a value from a response or use it as a key:
 
