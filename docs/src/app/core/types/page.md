@@ -192,6 +192,10 @@ To type params in your own code, use `ExtractParamsType<T['params']>`.
 
 Use `t.openEnum` for response values that the server can extend, such as statuses or categories. Use `t.enum` for request params, and when your code cannot handle an unknown value. `t.openEnum` accepts only strings.
 
+Entity classes with the same typename can declare a field as `t.openEnum` in one class and `t.enum` in another. Mutation and stream events for that typename then treat the field as open, with the values of all classes. Development builds log a warning that names the typename and the field.
+
+All classes share one cache entry per entity. Code that reads the entity through the `t.enum` class can get an unknown value that another query stored.
+
 ### Parse Results
 
 You can also handle these failures more explicitly with `t.result`:
