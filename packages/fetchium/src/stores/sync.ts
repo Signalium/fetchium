@@ -139,7 +139,11 @@ export class SyncQueryStore implements QueryStore {
     let preloadedEntities: PreloadedEntityMap | undefined;
     if (entityIds !== undefined) {
       preloadedEntities = new Map();
-      this.preloadEntities(entityIds, preloadedEntities);
+      if (!this.preloadEntities(entityIds, preloadedEntities)) {
+        this.deleteQuery(queryKey);
+        this.kv.delete(updatedAtKeyFor(queryKey));
+        return undefined;
+      }
     }
 
     this.activateQuery(queryDef, queryKey);
@@ -152,14 +156,14 @@ export class SyncQueryStore implements QueryStore {
     };
   }
 
-  private preloadEntities(entityIds: Uint32Array, preloaded: PreloadedEntityMap): void {
+  private preloadEntities(entityIds: Uint32Array, preloaded: PreloadedEntityMap): boolean {
     for (const entityId of entityIds) {
       // Records can reference each other in a cycle.
       if (preloaded.has(entityId)) continue;
       const entityValue = this.kv.getString(valueKeyFor(entityId));
 
       if (entityValue === undefined) {
-        continue;
+        return false;
       }
 
       preloaded.set(entityId, JSON.parse(entityValue) as Record<string, unknown>);
@@ -170,8 +174,11 @@ export class SyncQueryStore implements QueryStore {
         continue;
       }
 
-      this.preloadEntities(childIds, preloaded);
+      if (!this.preloadEntities(childIds, preloaded)) {
+        return false;
+      }
     }
+    return true;
   }
 
   saveQuery(
@@ -336,31 +343,29 @@ export class SyncQueryStore implements QueryStore {
         }
       }
     } else {
-      // Convert the set to a Uint32Array and capture all the refIds before we
-      // delete previous ones from the set
       // NOTE: Using spread operator because Hermes (React Native) doesn't correctly
       // handle new Uint32Array(Set) - it produces an empty array instead of converting
       const newRefIds = new Uint32Array([...refIds]);
+      const prevSet = prevRefIds !== undefined ? new Set<number>(prevRefIds) : undefined;
 
-      if (prevRefIds !== undefined) {
-        // Process new refs: increment if not in old
-        for (let i = 0; i < prevRefIds.length; i++) {
-          const refId = prevRefIds[i];
+      // Increment newly added refs before decrementing removed ones so a
+      // removed ref's cascade delete cannot wipe a child that is now directly
+      // referenced by this record.
+      for (const refId of refIds) {
+        if (prevSet === undefined || !prevSet.has(refId)) {
+          this.incrementRefCount(refId);
+        }
+      }
 
-          if (refIds.has(refId)) {
-            refIds.delete(refId);
-          } else {
+      kv.setBuffer(refIdsKey, newRefIds);
+
+      if (prevSet !== undefined) {
+        for (const refId of prevSet) {
+          if (!refIds.has(refId)) {
             this.decrementRefCount(refId);
           }
         }
       }
-
-      // No previous refs, increment all unique new refs
-      for (const refId of refIds) {
-        this.incrementRefCount(refId);
-      }
-
-      kv.setBuffer(refIdsKey, newRefIds);
     }
   }
 
@@ -406,7 +411,7 @@ export class SyncQueryStore implements QueryStore {
 
     const newCount = currentCount - 1;
 
-    if (newCount === 0) {
+    if (newCount <= 0) {
       // Entity exists, cascade delete it
       this.deleteQuery(refId);
     } else {

@@ -323,6 +323,7 @@ function parseData(value: unknown, typeDef: TypeDef | ComplexTypeDef, ctx: Parse
       ctx.parsedFields?.set(result, ['value']);
       return result;
     } catch (e) {
+      if (e instanceof CachedEntityMismatchError) throw e;
       return { success: false as const, error: e instanceof Error ? e : new Error(String(e)) };
     }
   }
@@ -611,7 +612,7 @@ function parseEntityData(
       return parsedData;
     } else {
       if (preloaded === undefined) {
-        throw new Error(`Cached entity ${key} not found in preloaded map`);
+        throw new CachedEntityMismatchError(`Cached entity ${key} not found in preloaded map`);
       }
       obj = preloaded;
     }
